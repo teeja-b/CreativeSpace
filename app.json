@@ -79,7 +79,13 @@
             "usesCleartextTraffic": true
           }
         }
-      ]
-    ]
+      ],
+      "expo-font"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "de8de5c9-ed48-47a7-8fa4-4c601a662892"
+      }
+    }
   }
 }
