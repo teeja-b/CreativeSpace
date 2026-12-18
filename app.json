@@ -26,7 +26,7 @@
       }
     },
     "android": {
-      "package": "com.educonnect.app",
+      "package": "com.Educonnect.myapp",
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./src/assets/adaptive-icon.png",
