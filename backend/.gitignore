@@ -1,0 +1,8 @@
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Firebase credentials
+expo-app/educonnect-821e7-firebase-adminsdk-fbsvc-b93ee43752.json
