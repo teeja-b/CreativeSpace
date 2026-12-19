@@ -1,0 +1,7 @@
+# Optional: semantic (embedding) tutor matching. Without these packages the app uses the original
+# ranking and reports semantic.reason = "model_unavailable".
+#
+# Install the CPU build of PyTorch first (much smaller than the default GPU build):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r requirements-semantic.txt
+sentence-transformers>=3.0,<7

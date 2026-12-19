@@ -144,7 +144,7 @@ async function registerTokenWithBackend(token, deviceType) {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${authToken}`,
             },
-            body: JSON.stringify({ token, device_type: deviceType }),
+            body: JSON.stringify({ token, platform: deviceType }),
         });
 
         if (response.ok) {

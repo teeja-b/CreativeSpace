@@ -172,7 +172,58 @@ def define(db):
         read_at = db.Column(db.DateTime, nullable=True)
         created_at = db.Column(db.DateTime, default=now, nullable=False, index=True)
 
+    class TutorEmbedding(db.Model):
+        """Teaching-approach vector for one tutor profile and one embedding model. Recomputed when the
+        source text (or model) changes: text_hash is sha256(model + text)."""
+        __tablename__ = 'tutor_embedding'
+        id = db.Column(db.Integer, primary_key=True)
+        tutor_profile_id = db.Column(db.Integer, db.ForeignKey('tutor_profile.id', ondelete='CASCADE'), nullable=False, index=True)
+        model = db.Column(db.String(120), nullable=False)
+        text_hash = db.Column(db.String(64), nullable=False)
+        dims = db.Column(db.Integer, nullable=False)
+        vector = db.Column(db.Text, nullable=False)      # JSON array of floats (unit length)
+        updated_at = db.Column(db.DateTime, default=now, onupdate=now, nullable=False)
+        __table_args__ = (db.UniqueConstraint('tutor_profile_id', 'model', name='uq_tutor_embedding_model'),)
+
+    class RecommendationLog(db.Model):
+        """One row per recommendation list shown, so baseline and hybrid can be compared later.
+        Stores tutor ids and scores only: no student text."""
+        __tablename__ = 'recommendation_log'
+        id = db.Column(db.Integer, primary_key=True)
+        student_user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
+        mode = db.Column(db.String(20), nullable=False)            # survey | prompt | chat
+        algorithm = db.Column(db.String(20), nullable=False)       # baseline | hybrid
+        semantic_status = db.Column(db.String(40))                 # applied | disabled | no_learning_preferences | ...
+        model = db.Column(db.String(120))
+        semantic_weight = db.Column(db.Float)
+        results = db.Column(db.Text, nullable=False)               # JSON [{tutor_id, rank, base, hybrid, similarity}]
+        # Only when SEMANTIC_COLLECT_TRAINING_TEXT=true: the student's (scrubbed) learning description,
+        # erased after SEMANTIC_TRAINING_TEXT_RETENTION_DAYS unless consented feedback copies it.
+        student_text = db.Column(db.Text)
+        created_at = db.Column(db.DateTime, default=now, nullable=False, index=True)
+
+    class RecommendationFeedback(db.Model):
+        """Optional, consented student feedback on a recommended tutor. Never changes weights directly."""
+        __tablename__ = 'recommendation_feedback'
+        id = db.Column(db.Integer, primary_key=True)
+        recommendation_log_id = db.Column(db.Integer, db.ForeignKey('recommendation_log.id', ondelete='SET NULL'), index=True)
+        student_user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
+        tutor_user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
+        suitable = db.Column(db.Boolean)
+        approach_matched = db.Column(db.Boolean)
+        lesson_completed = db.Column(db.Boolean)
+        satisfaction = db.Column(db.Integer)                        # 1-5
+        would_book_again = db.Column(db.Boolean)
+        training_consent = db.Column(db.Boolean, default=False)     # separate opt-in for model training
+        training_text = db.Column(db.Text)                          # learning description, only with consent
+        created_at = db.Column(db.DateTime, default=now, nullable=False)
+        __table_args__ = (
+            db.CheckConstraint('satisfaction IS NULL OR (satisfaction >= 1 AND satisfaction <= 5)', name='ck_rec_feedback_satisfaction'),
+        )
+
     return SimpleNamespace(
+        TutorEmbedding=TutorEmbedding, RecommendationLog=RecommendationLog,
+        RecommendationFeedback=RecommendationFeedback,
         UserBlock=UserBlock, UserReport=UserReport, ReportStatusHistory=ReportStatusHistory,
         ModerationResult=ModerationResult, AdminAuditLog=AdminAuditLog, AccountSanction=AccountSanction,
         RefreshToken=RefreshToken, RevokedAccessToken=RevokedAccessToken,
@@ -184,6 +235,9 @@ def define(db):
 # New columns on existing tables (added by app._ensure_columns on startup and by the
 # Alembic revision / SQL script). Existing rows get NULL / defaults.
 EXTRA_COLUMNS = {
+    # training-data collection (added after the first hybrid-matching release)
+    'recommendation_log': {'student_text': 'TEXT'},
+    'recommendation_feedback': {'training_consent': 'BOOLEAN DEFAULT FALSE', 'training_text': 'TEXT'},
     'message': {
         'moderation_status': "VARCHAR(20) DEFAULT 'delivered'",   # delivered | held | blocked | removed
     },

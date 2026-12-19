@@ -152,7 +152,25 @@ def build_spec():
         '/api/admin/moderation/purge': {'post': op('Moderation', 'Apply the moderation retention policy', roles=['admin'])},
         # ── matching
         '/api/match/tutors': {'post': op('Tutor matching', 'AI tutor recommendations from the survey profile', roles=['student'])},
-        '/api/match/prompt': {'post': op('Tutor matching', 'AI tutor recommendations from a free-text request', roles=['student'])},
+        '/api/match/prompt': {'post': op('Tutor matching', 'AI tutor recommendations from a free-text request', roles=['student'],
+            desc='Groq reads the request (incl. how the student learns); ml_matcher filters and scores; eligible tutors are then '
+                 're-ranked with semantic similarity. Each match carries base_score, match_score (hybrid), semantic '
+                 '{similarity, score, applied} and breakdown.teaching_approach; the response has matching {algorithm, '
+                 'semantic, recommendation_id}.')},
+        '/api/match/feedback': {'post': op('Tutor matching', 'Feedback on a recommended tutor (consent required)', roles=['student'],
+            desc='Stored for offline evaluation of the original vs hybrid ranking. Never changes weights automatically.',
+            body=obj({'tutor_id': I, 'recommendation_id': I, 'consent': B, 'suitable': B, 'approach_matched': B,
+                      'lesson_completed': B, 'satisfaction': {'type': 'integer', 'minimum': 1, 'maximum': 5},
+                      'would_book_again': B,
+                      'training_consent': {'type': 'boolean', 'description': 'Separate opt-in: the learning description '
+                                           'the student typed for this recommendation may be used to train the matching model'}},
+                     ['tutor_id', 'consent']),
+            responses={'201': _resp('Stored'), '400': ERR, '404': ERR})},
+        '/api/admin/matching/evaluation': {'get': op('Tutor matching', 'Baseline vs hybrid: lists shown, feedback, bookings',
+            roles=['admin'], params=[p_query('days', 'integer')])},
+        '/api/admin/matching/semantic-status': {'get': op('Tutor matching', 'Semantic model configuration and stored vectors', roles=['admin'])},
+        '/api/admin/matching/precompute': {'post': op('Tutor matching', 'Compute missing or stale tutor embeddings', roles=['admin'],
+            responses={'200': _resp('Counts'), '503': _resp('Model unavailable', _schema_ref('Error'))})},
         '/api/tutors/{tutor_id}/profile': {'get': op('Tutor matching', 'Public tutor profile', public=True, params=[p_path('tutor_id', 'tutor profile id')])},
         '/api/bookings/tutor/{tutor_user_id}/info': {'get': op('Tutor matching', 'Selected tutor: booking information', roles=['student', 'tutor', 'admin'],
                                                               params=[p_path('tutor_user_id', 'user id of the tutor (match.tutor_id)')])},

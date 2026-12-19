@@ -1,0 +1,6 @@
+data/raw/
+data/train.csv
+data/dev.csv
+data/dataset_report.json
+kreol_pairs.csv
+models/

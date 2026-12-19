@@ -2457,7 +2457,8 @@ def get_tutor_matches():
                 student_profile['selected_goals'] = _safe_json(from_db.selected_goals, [])
 
         features = rl_system.prepare_student_features(student_profile)
-        base = {'success': True, 'mode': 'survey', 'using_rl': use_rl, 'matches': [], 'question': None}
+        base = {'success': True, 'mode': 'survey', 'using_rl': use_rl, 'matches': [], 'question': None,
+                'matching': None}
         if not features['subjects']:
             return jsonify({**base, 'status': 'needs_clarification',
                             'question': {'field': 'subjects', 'text': 'Which subject do you need help with?',
@@ -2468,11 +2469,13 @@ def get_tutor_matches():
         matches, diagnostics = rl_system.match_student_to_tutors(
             student_id, student_profile, tutors_list, use_rl=use_rl, return_diagnostics=True)
         matches = _enrich_matches(matches, tutors)
+        matches, hybrid_meta = hybrid_ranker.apply(matches, student_profile, 'survey', student_id)
         matches, _ = ai_prompt_matcher.explain_matches('', student_profile, matches, use_ai=False)
         matches = _attach_caveats(matches)
         _log_funnel('survey', None, {'subjects': features['subjects'], 'level': features['level'],
                                      'board': features['board']}, diagnostics, len(matches))
 
+        base['matching'] = hybrid_meta
         if not matches:
             return jsonify({**base, 'status': 'no_match', 'diagnostics': diagnostics,
                             'suggestions': _suggestions(diagnostics, features)}), 200
@@ -2838,6 +2841,7 @@ def get_prompt_tutor_matches():
         matches, diagnostics = rl_system.match_student_to_tutors(
             student_id, profile, tutors_list, use_rl=use_rl, return_diagnostics=True)
         matches = _enrich_matches(matches, tutors)
+        matches, base['matching'] = hybrid_ranker.apply(matches, profile, 'prompt', student_id)
         matches = ai_prompt_matcher.apply_support_needs(matches, requirements['support_needs'])
         base['diagnostics'] = diagnostics
         matches = _attach_caveats(matches)
@@ -3005,6 +3009,9 @@ def _chat_runner(uid):
         matches, diag = rl_system.match_student_to_tutors(uid, profile, tutors_list, use_rl=True,
                                                           return_diagnostics=True)
         matches = _enrich_matches(matches, tutors)
+        matches, meta = hybrid_ranker.apply(matches, profile, 'chat', uid)
+        if isinstance(diag, dict):
+            diag['matching'] = meta
         matches = ai_prompt_matcher.apply_support_needs(matches, requirements['support_needs'])
         matches = _attach_caveats(matches)
         return profile, matches, diag
@@ -6278,7 +6285,8 @@ def _ensure_ext_tables():
             return
         for model in (M.UserBlock, M.ModerationResult, M.UserReport, M.ReportStatusHistory, M.AdminAuditLog,
                       M.AccountSanction, M.RefreshToken, M.RevokedAccessToken, M.TutorAvailabilityRule,
-                      M.TutorUnavailableDate, M.AppNotification):
+                      M.TutorUnavailableDate, M.AppNotification, M.TutorEmbedding, M.RecommendationLog,
+                      M.RecommendationFeedback):
             model.__table__.create(bind=db.engine, checkfirst=True)
         for stmt in (
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_booking_tutor_active_start ON booking (tutor_id, start_at) "
@@ -6366,6 +6374,8 @@ notify = _notifications.register(app, db, M, call_system)
 _core_models = {'User': User, 'Conversation': Conversation, 'Message': Message,
                 'TutorProfile': TutorProfile, 'Booking': Booking}
 safety_service = _safety.register(app, db, M, _core_models, notify)
+import hybrid_matching as _hybrid_matching  # noqa: E402
+hybrid_ranker = _hybrid_matching.register(app, db, M, _core_models, socketio=socketio)
 booking_service = _booking.register(app, db, M, _core_models, notify, safety=safety_service, socketio=socketio)
 _api_docs.register(app)
 security.init_app(app, db, M, User)

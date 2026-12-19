@@ -344,6 +344,11 @@ ROUTE_LIMITS = {
     'safety_report_user': '10/hour',
     'bookings_create': '20/hour',
     'upload_message_attachment': '30/minute',
+    # matching endpoints call Groq and the embedding model
+    'match': '30/minute;300/hour',
+    'match_prompt': '20/minute;200/hour',
+    'chat_send_message': '30/minute;400/hour',
+    'match_feedback': '30/hour',
 }
 
 

@@ -1292,7 +1292,17 @@ const MatchDetails = ({ match, useRL, studentProfile }) => {
                 {bd.schedule != null && <Metric icon={Calendar} label="Schedule" score={bd.schedule} tone={tone} />}
                 {bd.learning_style != null && <Metric icon={Brain} label="Style" score={bd.learning_style} tone={tone} />}
                 {bd.language != null && <Metric icon={Globe} label="Language" score={bd.language} tone={tone} zeroMeans="None" />}
+                {bd.teaching_approach != null && <Metric icon={Brain} label="Teaching approach" score={bd.teaching_approach} tone={tone} />}
             </View>
+            {match.semantic?.applied && match.base_score != null && (
+                <View style={styles.perfBox}>
+                    <Brain size={14} color={colors.primary} />
+                    <Text style={styles.perfText}>
+                        {match.base_score}% from your requirements; {match.match_score}% after comparing the tutor’s described
+                        teaching approach with how you said you learn.
+                    </Text>
+                </View>
+            )}
             {bd.rating_source === 'missing' && (
                 <View style={styles.notice}>
                     <AlertCircle size={14} color={colors.warning} />

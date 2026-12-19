@@ -289,6 +289,8 @@ def describe_changes(old_req, new_req, old_state, new_state):
         c.append('learning style: ' + new_req['learning_style'])
     if lst('support_needs'):
         c.append('learning-support needs noted')
+    if new_req.get('learning_needs') != old_req.get('learning_needs') and new_req.get('learning_needs'):
+        c.append('how you learn best noted')
     if new_state.get('require_all_subjects') and not old_state.get('require_all_subjects'):
         c.append('tutor must teach all of these subjects')
     if new_state.get('min_experience') != old_state.get('min_experience') and new_state.get('min_experience'):
@@ -610,6 +612,18 @@ def process_turn(message, requirements, state, *, interpret, run_match, explain)
     extraction, source = interpret(text, requirements=req, last_question_field=last_field) if text else ({}, 'none')
     result['interpretation_source'] = source
     extraction = dict(extraction or {})
+
+    # ----- a subject question, not a tutor request: answer nothing, search nothing ----------------
+    # (Groq classifies intent; the keyword fallback uses question wording.) Requirements are left
+    # untouched so a question like "what is photosynthesis?" doesn't silently set Biology.
+    if extraction.get('intent') == 'general_question' and not it['go'] and not last_field:
+        subj = next(iter(extraction.get('subjects') or []), None)
+        offer = (f"Would you like me to find a {subj.title()} tutor who can go through it with you?" if subj
+                 else "Tell me the subject and your level, and I'll find a tutor who can go through it with you.")
+        say('message', "I'm EduConnect's tutor-matching assistant, so I don't answer subject questions myself. " + offer,
+            quick_replies=[f'Find me a {subj.title()} tutor'] if subj else [])
+        result['general_question'] = True
+        return _finish(result, apm.clean_requirements(requirements), state)
 
     # soft-question answers
     short = len(text.split()) <= 6
