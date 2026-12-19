@@ -554,7 +554,7 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
                 {/* ── Body ──────────────────────────────────────────────────── */}
                 <KeyboardAvoidingView
                     style={styles.flex}
-                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                    behavior={Platform.OS === 'web' ? undefined : 'padding'}
                     keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
                 >
                     <ScrollView

@@ -215,7 +215,7 @@ const CourseChat = ({ visible = true, onClose, onOpenCourse, onEnroll }) => {
                 {loading ? (
                     <View style={st.centered}><ActivityIndicator size="large" color={colors.primary} /></View>
                 ) : (
-                    <KeyboardAvoidingView style={{ flex: 1, minHeight: 0 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+                    <KeyboardAvoidingView style={{ flex: 1, minHeight: 0 }} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
                         <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={st.scroll} keyboardShouldPersistTaps="handled">
                             {messages.map((m) => (
                                 <View key={m.id}>

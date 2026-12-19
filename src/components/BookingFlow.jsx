@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, SafeAreaView, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Avatar, Button, Card, Pill, Text, colors } from '../theme';
 import { api } from '../utils/auth';
-import { Banner, Chip, Field, Label } from './shared';
+import { Banner, Chip, Field, KeyboardSafe, Label } from './shared';
 
 const DAY_FMT = { weekday: 'short', day: 'numeric', month: 'short' };
 
@@ -212,7 +212,9 @@ export default function BookingFlow({ match, onClose, onBooked, onMessage }) {
                     <Text style={st.headTitle}>Book a session</Text>
                     <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="Close"><X size={20} color={colors.text} /></TouchableOpacity>
                 </View>
-                <ScrollView contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">{body()}</ScrollView>
+                <KeyboardSafe>
+                    <ScrollView contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">{body()}</ScrollView>
+                </KeyboardSafe>
             </SafeAreaView>
         </Modal>
     );

@@ -66,4 +66,7 @@ ALTER TABLE recommendation_feedback ADD COLUMN IF NOT EXISTS training_consent BO
 ALTER TABLE recommendation_feedback ADD COLUMN IF NOT EXISTS training_text TEXT;
 ALTER TABLE recommendation_feedback ENABLE ROW LEVEL SECURITY;  -- keep it out of Supabase's public REST API
 
+-- One rating per completed lesson (session ratings are only accepted after a completed booking)
+ALTER TABLE booking ADD COLUMN IF NOT EXISTS student_rated_at TIMESTAMP;
+
 COMMIT;

@@ -102,24 +102,32 @@ const StarRating = ({ value, onChange, size = 28, disabled = false }) => (
 );
 
 // ─── Tutor Rating Modal ───────────────────────────────────────────────────────
-// Shown after the student has already selected / worked with a tutor.
-// Sends a proper outcome object to /api/match/quick-feedback so the RL
-// system can learn and re-adjust match scores.
+// Rate a COMPLETED lesson (the server only accepts one rating per completed lesson, from the student
+// who had it). Sends to /api/match/quick-feedback, which feeds the RL tie-breaker and the tutor's star
+// rating and, only if the student ticks the consent boxes, the matching-feedback / training data.
+// Exported so the bookings screen can offer "Rate lesson" on completed bookings.
 
-const TutorRatingModal = ({ visible, tutorName, tutorId, onClose, onSubmit }) => {
+export const TutorRatingModal = ({ visible, tutorName, tutorId, bookingId, onClose, onSubmit }) => {
     const [rating, setRating] = useState(0);
-    const [completed, setCompleted] = useState(null); // true | false
-    const [recommend, setRecommend] = useState(null); // true | false
+    const [approach, setApproach] = useState(null);       // did the teaching style suit you? true | false
+    const [recommend, setRecommend] = useState(null);     // true | false
+    const [consent, setConsent] = useState(false);        // unticked by default
+    const [trainingConsent, setTrainingConsent] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [done, setDone] = useState(false);
+    const [error, setError] = useState(null);
 
-    const reset = () => { setRating(0); setCompleted(null); setRecommend(null); setDone(false); };
+    const reset = () => {
+        setRating(0); setApproach(null); setRecommend(null); setConsent(false); setTrainingConsent(false);
+        setDone(false); setError(null);
+    };
 
-    const canSubmit = rating > 0 && completed !== null && recommend !== null;
+    const canSubmit = rating > 0 && approach !== null && recommend !== null;
 
     const handleSubmit = async () => {
         if (!canSubmit) return;
         setSubmitting(true);
+        setError(null);
         try {
             const token = await storage.getItem('token');
             const res = await fetch(`${API_URL}/api/match/quick-feedback`, {
@@ -127,18 +135,19 @@ const TutorRatingModal = ({ visible, tutorName, tutorId, onClose, onSubmit }) =>
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({
                     tutor_id: tutorId,
-                    outcome: {
-                        satisfaction_rating: rating,   // 1-5 — RL uses this as primary reward signal
-                        completed,                     // did the student finish a session/course
-                        would_recommend: recommend,    // feeds into RL reward directly
-                    },
+                    ...(bookingId != null ? { booking_id: bookingId } : {}),
+                    outcome: { satisfaction_rating: rating, completed: true, would_recommend: recommend },
+                    approach_matched: approach,
+                    consent,
+                    training_consent: consent && trainingConsent,
                 }),
             });
-            if (!res.ok) throw new Error('Failed to submit');
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || data.error || 'Could not save your rating. Please try again.');
             setDone(true);
-            onSubmit?.();                        // caller triggers findMatches() to re-rank
-        } catch {
-            // fail silently — rating is best-effort
+            onSubmit?.();
+        } catch (e) {
+            setError(e.message);
         } finally {
             setSubmitting(false);
         }
@@ -149,43 +158,50 @@ const TutorRatingModal = ({ visible, tutorName, tutorId, onClose, onSubmit }) =>
             style={[styles.ynBtn, active && styles.ynBtnActive]}
             onPress={onPress}
             activeOpacity={0.75}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: !!active }}
         >
             <Text style={[styles.ynText, active && styles.ynTextActive]}>{label}</Text>
         </TouchableOpacity>
     );
 
+    const CheckRow = ({ checked, onPress, label, disabled }) => (
+        <TouchableOpacity style={[styles.consentRow, disabled && { opacity: 0.4 }]} onPress={onPress} disabled={disabled}
+            activeOpacity={0.8} accessibilityRole="checkbox" accessibilityState={{ checked, disabled: !!disabled }}>
+            <View style={[styles.consentBox, checked && styles.consentBoxOn]}>
+                {checked && <CheckCircle size={13} color="#fff" />}
+            </View>
+            <Text style={styles.consentText}>{label}</Text>
+        </TouchableOpacity>
+    );
+
     return (
-        <Modal transparent animationType="fade" visible={visible}>
+        <Modal transparent animationType="fade" visible={visible} onRequestClose={() => { reset(); onClose(); }}>
             <View style={styles.modalBackdrop}>
                 <View style={styles.ratingModal}>
-                    <TouchableOpacity style={styles.ratingModalClose} onPress={() => { reset(); onClose(); }}>
+                    <TouchableOpacity style={styles.ratingModalClose} onPress={() => { reset(); onClose(); }}
+                        accessibilityLabel="Close">
                         <X size={18} color="#6b7280" />
                     </TouchableOpacity>
 
                     {done ? (
-                        // ── Success state ──────────────────────────────────────
                         <View style={styles.ratingDone}>
                             <CheckCircle size={48} color={colors.success} />
                             <Text style={styles.ratingDoneTitle}>Thanks for your feedback!</Text>
                             <Text style={styles.ratingDoneSub}>
-                                The AI will use this to improve future recommendations.
+                                {consent ? 'Your answers will help improve tutor recommendations.' : 'Your rating has been saved.'}
                             </Text>
-                            <TouchableOpacity
-                                style={styles.ratingDoneBtn}
-                                onPress={() => { reset(); onClose(); }}
-                            >
+                            <TouchableOpacity style={styles.ratingDoneBtn} onPress={() => { reset(); onClose(); }}>
                                 <Text style={styles.ratingDoneBtnText}>Done</Text>
                             </TouchableOpacity>
                         </View>
                     ) : (
-                        // ── Rating form ────────────────────────────────────────
-                        <>
-                            <Text style={styles.ratingModalTitle}>Rate your session</Text>
+                        <ScrollView style={{ maxHeight: 560 }} showsVerticalScrollIndicator={false}>
+                            <Text style={styles.ratingModalTitle}>Rate your lesson</Text>
                             <Text style={styles.ratingModalSub}>
                                 with <Text style={{ fontWeight: '700' }}>{tutorName}</Text>
                             </Text>
 
-                            {/* Stars */}
                             <View style={styles.ratingStarsWrap}>
                                 <StarRating value={rating} onChange={setRating} size={36} />
                                 {rating > 0 && (
@@ -195,23 +211,32 @@ const TutorRatingModal = ({ visible, tutorName, tutorId, onClose, onSubmit }) =>
                                 )}
                             </View>
 
-                            {/* Did you complete a session? */}
-                            <Text style={styles.ratingQuestion}>Did you complete a session?</Text>
+                            <Text style={styles.ratingQuestion}>Did {tutorName ? tutorName.split(' ')[0] : 'the tutor'}'s way of teaching suit how you learn?</Text>
                             <View style={styles.ynRow}>
-                                <YesNoBtn label="Yes" active={completed === true} onPress={() => setCompleted(true)} />
-                                <YesNoBtn label="No" active={completed === false} onPress={() => setCompleted(false)} />
+                                <YesNoBtn label="👍 Yes" active={approach === true} onPress={() => setApproach(true)} />
+                                <YesNoBtn label="👎 No" active={approach === false} onPress={() => setApproach(false)} />
                             </View>
 
-                            {/* Would you recommend? */}
-                            <Text style={styles.ratingQuestion}>Would you recommend this tutor?</Text>
+                            <Text style={styles.ratingQuestion}>Would you book this tutor again?</Text>
                             <View style={styles.ynRow}>
                                 <YesNoBtn label="Yes" active={recommend === true} onPress={() => setRecommend(true)} />
                                 <YesNoBtn label="No" active={recommend === false} onPress={() => setRecommend(false)} />
                             </View>
 
+                            <View style={{ marginTop: 14, gap: 8 }}>
+                                <CheckRow checked={consent}
+                                    onPress={() => { setConsent(v => !v); if (consent) setTrainingConsent(false); }}
+                                    label="Use my answers to improve EduConnect's tutor recommendations." />
+                                <CheckRow checked={trainingConsent} disabled={!consent}
+                                    onPress={() => setTrainingConsent(v => !v)}
+                                    label="Also use how I described my learning (when I searched) to train the matching AI. Never my name, contact details or learning needs like ADHD." />
+                            </View>
+
                             <Text style={styles.ratingDisclaimer}>
-                                Your rating is used by the AI to re-rank tutors for you and other students with similar goals.
+                                Your star rating is shown on the tutor's profile. You can rate each completed lesson once.
                             </Text>
+
+                            {error ? <Text style={styles.ratingError}>{error}</Text> : null}
 
                             <TouchableOpacity
                                 style={[styles.ratingSubmitBtn, (!canSubmit || submitting) && { opacity: 0.4 }]}
@@ -221,9 +246,9 @@ const TutorRatingModal = ({ visible, tutorName, tutorId, onClose, onSubmit }) =>
                             >
                                 {submitting
                                     ? <ActivityIndicator color="#fff" />
-                                    : <Text style={styles.ratingSubmitText}>Submit Rating</Text>}
+                                    : <Text style={styles.ratingSubmitText}>Submit rating</Text>}
                             </TouchableOpacity>
-                        </>
+                        </ScrollView>
                     )}
                 </View>
             </View>
@@ -709,7 +734,9 @@ const ChatInterface = ({ compact, onSelectTutor, onMessageTutor, onRate, onSnaps
         const onShow = (e) => {
             const keyboardTop = e.endCoordinates.screenY;
             shellRef.current?.measureInWindow((x, y) => {
-                setKeyboardCap(Math.max(200, keyboardTop - y - 8));
+                // While typing, the header, history and profile strip are hidden (below), so the
+                // composer fits in much less height. Never grow past the space above the keyboard.
+                setKeyboardCap(Math.max(120, keyboardTop - y - 8));
                 setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
             });
         };
@@ -799,14 +826,15 @@ const ChatInterface = ({ compact, onSelectTutor, onMessageTutor, onRate, onSnaps
         onSnapshot?.({ groups: withGroups?.payload.groups || [], profile });
     }, [messages, profile]);
     const baseHeight = Math.max(480, Math.min(height - (compact ? 190 : 230), 820));
-    const chatHeight = keyboardCap != null ? Math.min(baseHeight, keyboardCap) : baseHeight;
+    const kbOpen = keyboardCap != null;
+    const chatHeight = kbOpen ? Math.min(baseHeight, keyboardCap) : baseHeight;
     const onKeyPress = (e) => {
         if (Platform.OS === 'web' && e.nativeEvent.key === 'Enter' && !e.nativeEvent.shiftKey) { e.preventDefault?.(); send(); }
     };
 
     return (
         <View ref={shellRef} collapsable={false} style={[cs.shell, { height: chatHeight }, hidden && { display: 'none' }]}>
-            <View style={cs.header}>
+            {!kbOpen && <View style={cs.header}>
                 <View style={cs.aiBadgeLg}><Sparkles size={18} color="#fff" /></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={cs.headerTitle}>EduConnect AI</Text>
@@ -818,9 +846,9 @@ const ChatInterface = ({ compact, onSelectTutor, onMessageTutor, onRate, onSnaps
                 <TouchableOpacity style={cs.headBtn} onPress={startNew} disabled={sending} accessibilityRole="button" accessibilityLabel="New chat">
                     <RefreshCw size={16} color={colors.primary} />{!compact && <Text style={cs.headBtnText}>New chat</Text>}
                 </TouchableOpacity>
-            </View>
+            </View>}
 
-            {showHistory && (
+            {showHistory && !kbOpen && (
                 <View style={cs.historyPanel}>
                     <Text style={cs.stripLabel}>Your conversations</Text>
                     <ScrollView style={{ maxHeight: 220 }}>
@@ -842,7 +870,7 @@ const ChatInterface = ({ compact, onSelectTutor, onMessageTutor, onRate, onSnaps
                 </View>
             )}
 
-            <ProfileStrip profile={profile} />
+            {!kbOpen && <ProfileStrip profile={profile} />}
 
             <ScrollView ref={scrollRef} style={cs.messages} contentContainerStyle={cs.messagesInner}
                 keyboardShouldPersistTaps="handled"
@@ -927,7 +955,7 @@ const ChatInterface = ({ compact, onSelectTutor, onMessageTutor, onRate, onSnaps
                         <Send size={18} color="#fff" />
                     </TouchableOpacity>
                 </View>
-                <Text style={cs.hint}>Mention anything: subject, level, budget, lesson type, learning needs. You can change it any time.</Text>
+                {!kbOpen && <Text style={cs.hint}>Mention anything: subject, level, budget, lesson type, learning needs. You can change it any time.</Text>}
             </View>
 
             {profileTutorId != null && (
@@ -990,7 +1018,6 @@ const cs = StyleSheet.create({
     cardFacts: { gap: 4 },
     whyBox: { gap: 4, backgroundColor: colors.successSoft, borderRadius: radius.md, paddingHorizontal: 10, paddingVertical: 8 },
     whyRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-    whyText: { fontFamily: font, fontSize: 13, color: colors.text, flex: 1, lineHeight: 18 },
     cardFact: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
     cardFactText: { fontFamily: font, fontSize: 12, color: colors.text, flexShrink: 1 },
     scoreBox: { alignItems: 'center', borderRadius: radius.md, paddingHorizontal: 8, paddingVertical: 4, flexShrink: 0 },
@@ -2073,6 +2100,11 @@ const styles = StyleSheet.create({
         backgroundColor: colors.primary, borderRadius: radius.md,
         paddingVertical: 14, alignItems: 'center',
     },
+    consentRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+    consentBox: { width: 20, height: 20, borderRadius: 6, borderWidth: 2, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+    consentBoxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+    consentText: { flex: 1, fontFamily: font, fontSize: 13, lineHeight: 18, color: colors.text },
+    ratingError: { fontFamily: font, fontSize: 13, color: colors.danger, marginTop: 10, textAlign: 'center' },
     ratingSubmitText: { fontFamily: font, color: '#fff', fontWeight: '700', fontSize: 15 },
 
     // Done state

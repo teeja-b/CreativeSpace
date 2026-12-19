@@ -49,6 +49,17 @@ const fmtCountdown = secs => {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Subjects as one line of text, whatever shape they arrive in (list, JSON string, plain string).
+const expertiseText = (v) => {
+    if (Array.isArray(v)) return v.filter(Boolean).join(', ');
+    if (typeof v === 'string') {
+        try { const parsed = JSON.parse(v); if (Array.isArray(parsed)) return parsed.filter(Boolean).join(', '); } catch { /* plain text */ }
+        return v;
+    }
+    return '';
+};
+
 const MessagingVideoChat = ({
     currentUserId = 'user123',
     openConversationId = null,
@@ -553,9 +564,10 @@ const MessagingVideoChat = ({
         return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
     };
 
+    // The server sends expertise as a list (["Maths", "Physics"]); older cached data may hold a string.
+    const q = searchQuery.trim().toLowerCase();
     const filteredTutors = tutors.filter(
-        t => t.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            (t.expertise && t.expertise.toLowerCase().includes(searchQuery.toLowerCase()))
+        t => !q || (t.name || '').toLowerCase().includes(q) || expertiseText(t.expertise).toLowerCase().includes(q)
     );
 
     // ── countdown colour ────────────────────────────────────────────────────────
@@ -666,7 +678,7 @@ const MessagingVideoChat = ({
                                                 {isOnline && <Text style={styles.onlineTag}> ● Online</Text>}
                                             </Text>
                                         </TouchableOpacity>
-                                        <Text style={styles.tutorExpertise} numberOfLines={1}>{tutor.expertise}</Text>
+                                        <Text style={styles.tutorExpertise} numberOfLines={1}>{expertiseText(tutor.expertise)}</Text>
                                     </View>
 
                                     <TouchableOpacity style={styles.messageBtn} onPress={() => openConversationFromTutor(tutor)}>
@@ -700,7 +712,7 @@ const MessagingVideoChat = ({
 
             <KeyboardAvoidingView
                 style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior={Platform.OS === 'web' ? undefined : 'padding'}
                 keyboardVerticalOffset={0}
             >
                 {/* ── Header ── */}

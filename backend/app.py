@@ -427,6 +427,7 @@ class Booking(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow)
     cancelled_by = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'))
     match_score = db.Column(db.Float)
+    student_rated_at = db.Column(db.DateTime)   # the student rated this completed lesson (one rating per lesson)
     __table_args__ = (
         db.Index('ix_booking_tutor_status', 'tutor_id', 'status'),
         db.Index('ix_booking_student_status', 'student_id', 'status'),
@@ -3852,169 +3853,110 @@ def grade_assignment(assignment_id):
         return jsonify({'error': 'Failed to grade assignment'}), 500
 
 
-@app.route('/api/match/record-outcome', methods=['POST'],endpoint="record-outcome")
-@jwt_required()
+def _rateable_booking(student_id, tutor_id, booking_id=None):
+    """A completed, not-yet-rated lesson between this student and tutor, or (None, error response).
+    Ratings move the tutor's public star rating (part of every match score), so they are only
+    accepted from students who actually had a lesson with the tutor, once per lesson."""
+    q = Booking.query.filter(Booking.student_id == student_id, Booking.tutor_id == tutor_id,
+                             Booking.status == 'completed')
+    if booking_id is not None:
+        q = q.filter(Booking.id == booking_id)
+    unrated = q.filter(Booking.student_rated_at.is_(None)).order_by(Booking.start_at.desc().nullslast(),
+                                                                       Booking.id.desc()).first()
+    if unrated:
+        return unrated, None
+    if q.first():
+        return None, (jsonify({'error': 'already_rated',
+                               'message': 'You have already rated this lesson. Thank you!'}), 409)
+    return None, (jsonify({'error': 'no_completed_lesson',
+                           'message': 'You can rate a tutor after you have had a lesson with them.'}), 403)
+
+
+def _record_rating(student_id, tutor_id, data):
+    """Shared by both rating endpoints. Returns a Flask response."""
+    outcome = data.get('outcome') or {}
+    sat = outcome.get('satisfaction_rating')
+    if isinstance(sat, bool) or not isinstance(sat, (int, float)) or not 1 <= sat <= 5:
+        return jsonify({'error': 'satisfaction_rating must be a number from 1 to 5'}), 400
+    sat = int(round(sat))
+    try:
+        booking_id = int(data['booking_id']) if data.get('booking_id') is not None else None
+    except (TypeError, ValueError):
+        return jsonify({'error': 'booking_id must be a number'}), 400
+    tutor = db.session.query(TutorProfile).filter_by(user_id=tutor_id).first()
+    if not tutor:
+        return jsonify({'error': 'Tutor not found'}), 404
+    booking, err = _rateable_booking(student_id, tutor_id, booking_id)
+    if err:
+        return err
+
+    student = db.session.query(StudentProfile).filter_by(user_id=student_id).first()
+    student_profile = _student_profile_dict(student) if student else {}
+    tutor_profile = {
+        'id': tutor.user_id,
+        'expertise': _safe_json(tutor.expertise, []),
+        'languages': _safe_json(tutor.languages, []),
+        'availability': _safe_json(tutor.availability, {}),
+        'rating': tutor.rating if tutor.rating is not None and tutor.rating > 0 else None,
+        'total_sessions': tutor.total_sessions or 0,
+        'teaching_style': tutor.teaching_style or 'adaptive',
+        'teaching_levels': _safe_json(getattr(tutor, 'teaching_levels', None), []),
+    }
+    rl_outcome = {k: outcome[k] for k in ('completed', 'would_recommend', 'response_time', 'punctuality_score')
+                  if k in outcome}
+    rl_outcome['satisfaction_rating'] = sat
+    reward = rl_system.record_match_outcome(student_id, tutor_id, student_profile, tutor_profile, rl_outcome)
+
+    # Star rating: running average over rated lessons
+    tutor.total_sessions = rl_system.tutor_performance[tutor_id]['total_matches']
+    n = max(1, tutor.total_sessions or 1)
+    tutor.rating = (tutor.rating * (n - 1) + sat) / n if tutor.rating and n > 1 else float(sat)
+    booking.student_rated_at = datetime.utcnow()
+    feedback = hybrid_ranker.record_rating_feedback(
+        student_id, tutor_id, booking, {**data, 'would_recommend': outcome.get('would_recommend')}, sat)
+    db.session.commit()
+    save_model_if_needed()
+    return jsonify({'success': True, 'reward': round(reward, 3), 'booking_id': booking.id,
+                    'feedback_saved': feedback is not None, 'message': 'Feedback recorded'}), 200
+
+
+@app.route('/api/match/record-outcome', methods=['POST'], endpoint="record-outcome")
+@security.roles_required('student')
 def record_match_outcome():
-    """
-    Record the outcome of a student-tutor match for RL learning
-    
-    Request body:
-    {
-        "tutor_id": "tutor_123",
-        "outcome": {
-            "satisfaction_rating": 5,  // 1-5
-            "completed": true,
-            "would_recommend": true,
-            "response_time": 2.5,  // hours
-            "punctuality_score": 0.95  // 0-1
-        },
-        "student_profile": {...},  // Current student profile
-        "session_type": "initial" | "ongoing" | "completed"
-    }
-    """
+    """Rate a completed lesson (detailed form). Body: {tutor_id, booking_id?, outcome: {satisfaction_rating 1-5,
+    completed, would_recommend, response_time, punctuality_score}}. Students only; one rating per lesson."""
     try:
-        student_id = get_jwt_identity()
-        data = request.get_json()
-        
+        data = request.get_json(silent=True) or {}
         tutor_id = int(data.get('tutor_id'))
-        outcome = data.get('outcome')
-        student_profile = data.get('student_profile')
-        
-        if not all([tutor_id, outcome, student_profile]):
-            return jsonify({'error': 'Missing required fields'}), 400
-        
-        # Get tutor profile
-        tutor = db.session.query(TutorProfile).filter_by(user_id=tutor_id).first()
-        if not tutor:
-            return jsonify({'error': 'Tutor not found'}), 404
-        
-        tutor_profile = {
-            'id': tutor.user_id,
-            'expertise': _safe_json(tutor.expertise, []),
-            'languages': _safe_json(tutor.languages, []),
-            'availability': _safe_json(tutor.availability, {}),
-            'rating': tutor.rating if tutor.rating is not None and tutor.rating > 0 else None,
-            'total_sessions': tutor.total_sessions or 0,
-            'teaching_style': tutor.teaching_style,
-            'teaching_levels': _safe_json(getattr(tutor, 'teaching_levels', None), []),
-        }
-        
-        # Record outcome in RL system
-        reward = rl_system.record_match_outcome(
-            student_id,
-            tutor_id,
-            student_profile,
-            tutor_profile,
-            outcome
-        )
-        
-        # Update tutor statistics in database
-        tutor.total_sessions = rl_system.tutor_performance[tutor_id]['total_matches']
-        
-        # Update average rating
-        satisfaction = outcome.get('satisfaction_rating', 3) / 5.0
-        if tutor.rating:
-            # Running average
-            n = tutor.total_sessions
-            tutor.rating = (tutor.rating * (n - 1) + (satisfaction * 5)) / n
-        else:
-            tutor.rating = satisfaction * 5
-        
-        db.session.commit()
-        
-        # Save model periodically
-        save_model_if_needed()
-        
-        return jsonify({
-            'success': True,
-            'reward': round(reward, 3),
-            'message': 'Outcome recorded and model updated'
-        }), 200
-        
+    except (TypeError, ValueError):
+        return jsonify({'error': 'tutor_id is required'}), 400
+    try:
+        return _record_rating(int(get_jwt_identity()), tutor_id, data)
     except Exception as e:
-        print(f"Error in record_match_outcome: {str(e)}")
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        print(f"[RATING] record-outcome failed: {type(e).__name__}: {e}")
+        return jsonify({'error': 'Could not save your rating. Please try again.'}), 500
 
 
-@app.route('/api/match/quick-feedback', methods=['POST'],endpoint="quick feedback")
-@jwt_required()
+@app.route('/api/match/quick-feedback', methods=['POST'], endpoint="quick feedback")
+@security.roles_required('student')
 def record_quick_feedback():
-    """
-    Quick feedback recording (simpler than full outcome)
-    
-    Request body:
-    {
-        "tutor_id": "tutor_123",
-        "rating": 4,  // 1-5 stars
-        "completed": true
-    }
-    """
+    """Rate a completed lesson. Body:
+    {tutor_id, booking_id?, outcome: {satisfaction_rating 1-5, completed, would_recommend},
+     approach_matched?, consent?, training_consent?}
+    Students only, after a completed lesson with this tutor, once per lesson. With consent=true the
+    answers are also stored for the matching evaluation (and, with training_consent=true, for training)."""
     try:
-        student_id = get_jwt_identity()
-        data = request.get_json()
-        
+        data = request.get_json(silent=True) or {}
         tutor_id = int(data.get('tutor_id'))
-        
-        completed = data.get('completed', True)
-        
-        # Get student and tutor profiles
-        student = db.session.query(StudentProfile).filter_by(user_id=student_id).first()
-        tutor = db.session.query(TutorProfile).filter_by(user_id=tutor_id).first()
-        
-        # Students who matched via an AI prompt may not have a survey profile,
-        # so only the tutor is required here.
-        if not tutor:
-            return jsonify({'error': 'Profile not found'}), 404
-
-        # Create simplified outcome
-        outcome = data.get('outcome')
-
-        if not outcome:
-                return jsonify({'error': 'Outcome required'}), 400
-
-        student_profile = _student_profile_dict(student) if student else {}
-
-        tutor_profile = {
-            'id': tutor.user_id,
-            'expertise': _safe_json(tutor.expertise, []),
-            'languages': _safe_json(tutor.languages, []),
-            'availability': _safe_json(tutor.availability, {}),
-            'rating': tutor.rating or 4.0,
-            'total_sessions': tutor.total_sessions or 0,
-            'teaching_style': tutor.teaching_style or 'adaptive'
-        }
-        
-        reward = rl_system.record_match_outcome(
-            student_id,
-            tutor_id,
-            student_profile,
-            tutor_profile,
-            outcome
-        )
-
-        # Sync to DB
-        tutor.total_sessions = rl_system.tutor_performance[tutor_id]['total_matches']
-        satisfaction = outcome.get('satisfaction_rating', 3) / 5.0
-        n = tutor.total_sessions
-        if tutor.rating and n > 1:
-            tutor.rating = (tutor.rating * (n - 1) + (satisfaction * 5)) / n
-        else:
-            tutor.rating = satisfaction * 5
-        db.session.commit()
-
-        save_model_if_needed()
-
-        return jsonify({
-            'success': True,
-            'reward': round(reward, 3),
-            'message': 'Feedback recorded'
-        }), 200
+    except (TypeError, ValueError):
+        return jsonify({'error': 'tutor_id is required'}), 400
+    try:
+        return _record_rating(int(get_jwt_identity()), tutor_id, data)
     except Exception as e:
-        import traceback
-        traceback.print_exc()
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        print(f"[RATING] quick-feedback failed: {type(e).__name__}: {e}")
+        return jsonify({'error': 'Could not save your rating. Please try again.'}), 500
 
 
 @app.route('/api/tutor/performance/<tutor_id>', methods=['GET'])

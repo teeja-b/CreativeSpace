@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Button, Card, PAGE_WIDTH, Text, colors } from '../theme';
 import { api } from '../utils/auth';
-import { Banner, Chip, Field, Label } from './shared';
+import { Banner, Chip, Field, KeyboardSafe, Label } from './shared';
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -84,6 +84,7 @@ export default function TutorAvailability() {
 
     if (loading) return <ActivityIndicator color={colors.primary} style={{ marginTop: 40 }} />;
     return (
+        <KeyboardSafe>
         <ScrollView contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
             <Text style={st.title}>Availability</Text>
             <Text style={st.sub}>Times are in {tz}. Students only see times that are free.</Text>
@@ -154,6 +155,7 @@ export default function TutorAvailability() {
                 <Button label="Block date" icon={CalendarOff} variant="outline" onPress={block} style={{ marginTop: 10 }} />
             </Card>
         </ScrollView>
+        </KeyboardSafe>
     );
 }
 

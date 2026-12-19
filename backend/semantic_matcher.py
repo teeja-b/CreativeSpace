@@ -246,27 +246,93 @@ class EmbeddingUnavailable(RuntimeError):
     pass
 
 
+def available_memory_mb():
+    """Memory this process can still use (container limit aware). None when it can't be told."""
+    vals = []
+    try:
+        with open('/proc/meminfo') as f:
+            for line in f:
+                if line.startswith('MemAvailable:'):
+                    vals.append(int(line.split()[1]) / 1024)
+    except OSError:
+        pass
+    for limit_f, usage_f in (('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory.current'),
+                             ('/sys/fs/cgroup/memory/memory.limit_in_bytes', '/sys/fs/cgroup/memory/memory.usage_in_bytes')):
+        try:
+            with open(limit_f) as f:
+                raw = f.read().strip()
+            if raw == 'max' or int(raw) > 1 << 50:
+                continue
+            with open(usage_f) as f:
+                vals.append((int(raw) - int(f.read().strip())) / (1024 * 1024))
+            break
+        except (OSError, ValueError):
+            continue
+    return min(vals) if vals else None
+
+
 class SentenceTransformerEmbedder:
-    """Lazy-loaded local model (sentence-transformers). Loaded once per process, thread-safe."""
+    """Local model (sentence-transformers), loaded once per process, thread-safe.
+
+    Loading takes ~1.3 GB of RAM and several seconds, so a search never waits for it: the app calls
+    start_background_load() and ranks with the baseline until is_loaded(). If the machine lacks the
+    memory (SEMANTIC_MIN_FREE_MB, default 1500) the model is not loaded at all, rather than risking
+    the whole backend being killed for running out of memory."""
     _lock = threading.Lock()
     _models = {}
+    _loading = set()
+    _errors = {}
 
     def __init__(self, model_name, query_prefix='', passage_prefix=''):
         self.model_name, self.qp, self.pp = model_name, query_prefix, passage_prefix
 
+    def is_loaded(self):
+        return self.model_name in self._models
+
+    def unavailable_reason(self):
+        return self._errors.get(self.model_name)
+
+    def start_background_load(self):
+        """Begin loading in a daemon thread (once). Returns immediately."""
+        with self._lock:
+            if self.model_name in self._models or self.model_name in self._loading or self.model_name in self._errors:
+                return
+            self._loading.add(self.model_name)
+
+        def run():
+            try:
+                self._model()
+                print(f'[SEMANTIC] model loaded: {self.model_name}')
+            except EmbeddingUnavailable as e:
+                print(f'[SEMANTIC] model not loaded, baseline ranking stays in use ({e})')
+            finally:
+                with self._lock:
+                    self._loading.discard(self.model_name)
+        threading.Thread(target=run, name='semantic-model-load', daemon=True).start()
+
     def _model(self):
         with self._lock:
-            if self.model_name not in self._models:
-                try:
-                    from sentence_transformers import SentenceTransformer
-                except ImportError as e:  # package not installed
-                    raise EmbeddingUnavailable('sentence-transformers is not installed') from e
-                try:
-                    self._models[self.model_name] = SentenceTransformer(
-                        self.model_name, device=os.getenv('SEMANTIC_DEVICE', 'cpu'),
-                        cache_folder=os.getenv('SEMANTIC_CACHE_DIR') or None)
-                except Exception as e:  # download / load failure
-                    raise EmbeddingUnavailable(f'could not load {self.model_name}: {type(e).__name__}') from e
+            if self.model_name in self._models:
+                return self._models[self.model_name]
+            if self.model_name in self._errors:
+                raise EmbeddingUnavailable(self._errors[self.model_name])
+            try:
+                from sentence_transformers import SentenceTransformer
+            except ImportError as e:  # package not installed
+                self._errors[self.model_name] = 'not_installed'
+                raise EmbeddingUnavailable('sentence-transformers is not installed') from e
+            need = _env_float('SEMANTIC_MIN_FREE_MB', 1500)
+            free = available_memory_mb()
+            if need > 0 and free is not None and free < need:
+                self._errors[self.model_name] = 'insufficient_memory'
+                raise EmbeddingUnavailable(f'only {free:.0f} MB free, {need:.0f} MB needed '
+                                           f'(give the server >= 2 GB or set SEMANTIC_MATCHING_ENABLED=false)')
+            try:
+                self._models[self.model_name] = SentenceTransformer(
+                    self.model_name, device=os.getenv('SEMANTIC_DEVICE', 'cpu'),
+                    cache_folder=os.getenv('SEMANTIC_CACHE_DIR') or None)
+            except Exception as e:  # download / load failure
+                raise EmbeddingUnavailable(f'could not load {self.model_name}: {type(e).__name__}') from e
             return self._models[self.model_name]
 
     def embed(self, texts, kind='passage'):
@@ -337,6 +403,11 @@ class SemanticService:
                 self._student_cache.popitem(last=False)
         return vec
 
+    def warm(self, cfg=None):
+        """Load the model now, in this thread (startup task, admin precompute, scripts, tests)."""
+        cfg = cfg or config()
+        self.embedder(cfg).embed(['warm up'], kind='query')
+
     def rerank(self, matches, profile, cfg=None):
         """Adds semantic fields to each (already eligible, already scored) match and re-orders by the
         hybrid score inside the verified and unverified groups. Never raises: on any failure the
@@ -355,6 +426,12 @@ class SemanticService:
         s_text = student_needs_text(profile)
         if len(s_text) < cfg['min_student_chars']:
             status['reason'] = 'no_learning_preferences'
+            return matches, status
+        emb = self.embedder(cfg)
+        if hasattr(emb, 'is_loaded') and not emb.is_loaded():
+            # never make a search wait for (or crash on) the model: rank with the baseline meanwhile
+            emb.start_background_load()
+            status['reason'] = emb.unavailable_reason() or 'model_loading'
             return matches, status
         try:
             s_vec = self.student_vector(s_text, cfg)

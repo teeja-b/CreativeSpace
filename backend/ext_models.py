@@ -255,5 +255,6 @@ EXTRA_COLUMNS = {
         'updated_at': 'TIMESTAMP',
         'cancelled_by': 'INTEGER',
         'match_score': 'FLOAT',
+        'student_rated_at': 'TIMESTAMP',     # set when the student rates this completed lesson (once)
     },
 }

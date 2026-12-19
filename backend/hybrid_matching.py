@@ -122,7 +122,9 @@ def register(app, db, M, models, socketio=None, embedder=None):
         log_id = None
         if student_id is not None and matches:
             student_text = None
-            if collect_training_text():
+            # never keep text from a search that mentioned support needs (ADHD, dyslexia...): the app
+            # tells students those are used for that search only
+            if collect_training_text() and not (profile or {}).get('support_needs'):
                 student_text = sm.scrub_for_training(sm.student_needs_text(profile or {}))
                 purge_training_text()
             try:
@@ -269,9 +271,44 @@ def register(app, db, M, models, socketio=None, embedder=None):
                 print(f'[SEMANTIC] warm-up skipped ({type(e).__name__}); matching uses the baseline until the model loads')
         socketio.start_background_task(warm)
 
+    def find_recommendation(student_id, tutor_id, before=None, scan=50):
+        """Most recent recommendation list shown to this student that contained this tutor
+        (before `before`, e.g. the booking time). None if there is none."""
+        q = M.RecommendationLog.query.filter(M.RecommendationLog.student_user_id == int(student_id))
+        if before is not None:
+            q = q.filter(M.RecommendationLog.created_at <= before + timedelta(minutes=1))
+        for log in q.order_by(M.RecommendationLog.created_at.desc()).limit(scan):
+            try:
+                if any(r.get('tutor_id') == tutor_id for r in json.loads(log.results or '[]')):
+                    return log
+            except ValueError:
+                continue
+        return None
+
+    def record_rating_feedback(student_id, tutor_id, booking, d, satisfaction):
+        """Called by the session-rating endpoint after a completed lesson. Stores a feedback row only with
+        consent; links it to the search that led to the booking. The caller commits."""
+        if d.get('consent') is not True:
+            return None
+
+        def b(k):
+            v = d.get(k)
+            return v if isinstance(v, bool) else None
+        log = find_recommendation(student_id, tutor_id, before=getattr(booking, 'created_at', None))
+        training_consent = d.get('training_consent') is True
+        row = M.RecommendationFeedback(
+            recommendation_log_id=log.id if log else None, student_user_id=int(student_id), tutor_user_id=tutor_id,
+            suitable=b('suitable'), approach_matched=b('approach_matched'), lesson_completed=True,
+            satisfaction=satisfaction, would_book_again=b('would_recommend'),
+            training_consent=training_consent,
+            training_text=log.student_text if (training_consent and log is not None) else None)
+        db.session.add(row)
+        return row
+
     class Api:
         pass
     api = Api()
     api.apply, api.precompute, api.service = apply, precompute, service
     api.purge_training_text = purge_training_text
+    api.find_recommendation, api.record_rating_feedback = find_recommendation, record_rating_feedback
     return api

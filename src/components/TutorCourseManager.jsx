@@ -422,7 +422,7 @@ const TutorCourseManager = ({ onClose }) => {
         {/* ── Create Course Modal ─────────────────────────────────────── */}
         <Modal visible={showCreateForm} animationType="slide">
           <SafeAreaView style={[s.root, sysPad]}>
-            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+            <KeyboardAvoidingView behavior={Platform.OS === 'web' ? undefined : 'padding'} style={{ flex: 1 }}>
               <View style={s.modalHeader}>
                 <View style={s.headerInner}>
                   <Text style={s.modalTitle} numberOfLines={1}>Create New Course</Text>
@@ -543,7 +543,7 @@ const TutorCourseManager = ({ onClose }) => {
         {/* ── Upload Material Modal ───────────────────────────────────── */}
         <Modal visible={!!selectedSection} animationType="slide" transparent>
           <View style={[s.overlay, sysPad]}>
-            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ width: '100%', maxWidth: 440 }}>
+            <KeyboardAvoidingView behavior={Platform.OS === 'web' ? undefined : 'padding'} style={{ width: '100%', maxWidth: 440 }}>
               {/* Height-capped so the card never runs off short screens; the form scrolls inside it. */}
               <View style={[s.uploadCard, { maxHeight: Math.round((winHeight - insets.top - insets.bottom) * 0.92) }]}>
                 <View style={s.modalHeader}>

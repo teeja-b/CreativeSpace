@@ -1,7 +1,18 @@
 // Small building blocks shared by the booking, availability and admin screens.
 import { X } from 'lucide-react-native';
-import { Modal, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import { Button, Text, colors, radius } from '../theme';
+
+// Keyboard handling. The Android app runs edge-to-edge (required by Expo SDK 54), so Android no longer
+// shrinks the screen when the keyboard opens: every screen with text boxes must move its own content up,
+// on Android as well as iOS. Use KeyboardSafe around a screen or a modal's content.
+export const KEYBOARD_BEHAVIOR = Platform.OS === 'web' ? undefined : 'padding';
+
+export const KeyboardSafe = ({ style, children, offset = 0 }) => (
+    <KeyboardAvoidingView style={[{ flex: 1 }, style]} behavior={KEYBOARD_BEHAVIOR} keyboardVerticalOffset={offset}>
+        {children}
+    </KeyboardAvoidingView>
+);
 
 export const Chip = ({ label, sub, active, onPress, disabled, style }) => (
     <TouchableOpacity onPress={onPress} disabled={disabled} activeOpacity={0.8}
@@ -51,16 +62,18 @@ export const StatusPill = ({ value, label }) => {
 
 export const Dialog = ({ visible, title, onClose, children, footer, wide }) => (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-        <View style={sh.backdrop}>
-            <View style={[sh.dialog, wide && { maxWidth: 760 }]}>
-                <View style={sh.dialogHead}>
-                    <Text style={sh.dialogTitle}>{title}</Text>
-                    <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="Close"><X size={20} color={colors.text} /></TouchableOpacity>
+        <KeyboardSafe>
+            <View style={sh.backdrop}>
+                <View style={[sh.dialog, wide && { maxWidth: 760 }]}>
+                    <View style={sh.dialogHead}>
+                        <Text style={sh.dialogTitle}>{title}</Text>
+                        <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="Close"><X size={20} color={colors.text} /></TouchableOpacity>
+                    </View>
+                    <ScrollView style={{ maxHeight: 560 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+                    {footer ? <View style={sh.dialogFoot}>{footer}</View> : null}
                 </View>
-                <ScrollView style={{ maxHeight: 560 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
-                {footer ? <View style={sh.dialogFoot}>{footer}</View> : null}
             </View>
-        </View>
+        </KeyboardSafe>
     </Modal>
 );
 

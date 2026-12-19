@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Modal, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import { Button, Text, colors, radius } from '../theme';
 import { api } from '../utils/auth';
+import { KeyboardSafe } from './shared';
 
 const FALLBACK_CATEGORIES = [
     { id: 'harassment', label: 'Harassment or bullying' },
@@ -19,17 +20,19 @@ const FALLBACK_CATEGORIES = [
 
 const Sheet = ({ visible, onClose, title, children }) => (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-        <View style={s.backdrop}>
-            <View style={s.sheet}>
-                <View style={s.sheetHead}>
-                    <Text style={s.sheetTitle}>{title}</Text>
-                    <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="Close">
-                        <X size={20} color={colors.text} />
-                    </TouchableOpacity>
+        <KeyboardSafe>
+            <View style={s.backdrop}>
+                <View style={s.sheet}>
+                    <View style={s.sheetHead}>
+                        <Text style={s.sheetTitle}>{title}</Text>
+                        <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="Close">
+                            <X size={20} color={colors.text} />
+                        </TouchableOpacity>
+                    </View>
+                    {children}
                 </View>
-                {children}
             </View>
-        </View>
+        </KeyboardSafe>
     </Modal>
 );
 

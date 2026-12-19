@@ -349,6 +349,8 @@ ROUTE_LIMITS = {
     'match_prompt': '20/minute;200/hour',
     'chat_send_message': '30/minute;400/hour',
     'match_feedback': '30/hour',
+    'quick feedback': '30/hour',          # session ratings (also gated by completed lessons)
+    'record-outcome': '30/hour',
 }
 
 

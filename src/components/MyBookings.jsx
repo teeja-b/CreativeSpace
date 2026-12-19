@@ -2,11 +2,12 @@
 // Both read GET /api/bookings/mine (the server decides the view from the role), so
 // a status change made by one side shows up for the other on the next load or
 // as soon as a booking notification arrives over the socket.
-import { CalendarClock, CheckCircle, RefreshCw, XCircle } from 'lucide-react-native';
+import { CalendarClock, CheckCircle, RefreshCw, Star, XCircle } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, EmptyState, PAGE_WIDTH, Text, colors } from '../theme';
 import { api } from '../utils/auth';
+import { TutorRatingModal } from './AITutorMatch';
 import { Banner, Chip, ConfirmDialog, StatusPill, fmtDateTime } from './shared';
 
 const TABS = {
@@ -27,6 +28,7 @@ export default function MyBookings({ role = 'student', socket, onOpenAvailabilit
     const [dialog, setDialog] = useState(null);      // { kind: 'cancel'|'reject', booking }
     const [reason, setReason] = useState('');
     const [busy, setBusy] = useState(null);
+    const [rateTarget, setRateTarget] = useState(null);  // completed booking being rated
 
     const load = useCallback(async (silent) => {
         if (!silent) setLoading(true);
@@ -109,6 +111,13 @@ export default function MyBookings({ role = 'student', socket, onOpenAvailabilit
                                 <Button label="Mark completed" variant="soft" style={{ flex: 1 }} loading={busy === `${b.id}:complete`}
                                     onPress={() => act(b, 'complete')} />
                             ) : null}
+                            {role === 'student' && b.can_rate ? (
+                                <Button label="Rate lesson" variant="soft" icon={Star} style={{ flex: 1 }}
+                                    onPress={() => setRateTarget(b)} />
+                            ) : null}
+                            {role === 'student' && b.status === 'completed' && b.rated ? (
+                                <Text style={st.rated}>✓ You rated this lesson</Text>
+                            ) : null}
                             {b.can_cancel ? (
                                 <Button label="Cancel booking" variant="ghost" style={{ flex: 1 }}
                                     onPress={() => { setReason(''); setDialog({ kind: 'cancel', booking: b }); }} />
@@ -132,11 +141,18 @@ export default function MyBookings({ role = 'student', socket, onOpenAvailabilit
                 busy={!!busy} error={dialog?.error}
                 onClose={() => setDialog(null)}
                 onConfirm={() => act(dialog.booking, dialog.kind, { reason: reason.trim() || undefined })} />
+            {rateTarget && (
+                <TutorRatingModal visible tutorId={rateTarget.tutor?.id} tutorName={rateTarget.tutor?.name}
+                    bookingId={rateTarget.id}
+                    onClose={() => setRateTarget(null)}
+                    onSubmit={() => load()} />
+            )}
         </ScrollView>
     );
 }
 
 const st = StyleSheet.create({
+    rated: { flex: 1, alignSelf: 'center', fontSize: 13, color: colors.textMuted },
     page: { padding: 14, width: '100%', maxWidth: PAGE_WIDTH, alignSelf: 'center', paddingBottom: 40 },
     titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
     title: { fontSize: 22, fontWeight: '800', color: colors.text },

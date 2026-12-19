@@ -25,7 +25,9 @@ class Mem:
 
 @pytest.fixture(scope='module')
 def svc():
-    return sm.SemanticService(Mem())
+    s = sm.SemanticService(Mem())
+    s.warm(sm.config())
+    return s
 
 
 def _t(pid, phil, base):

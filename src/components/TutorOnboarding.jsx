@@ -446,7 +446,7 @@ const TutorOnboarding = ({ onComplete, onSkip, visible = true }) => {
         </View>
 
         {/* Content */}
-        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
           <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
             {renderCurrentStep()}
           </ScrollView>

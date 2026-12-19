@@ -272,3 +272,51 @@ def test_training_smoke(tmp_path, monkeypatch):
     monkeypatch.setenv('SEMANTIC_MODEL', str(out))
     emb = sm.SentenceTransformerEmbedder(str(out), 'query: ', 'passage: ')
     assert len(emb.embed(['I like diagrams'], kind='query')[0]) == 768
+
+
+# ── a search never waits for, or crashes on, the model ──────────────────────
+
+def _matches():
+    return [tutor(1, 'I teach with diagrams and visual illustrations every lesson.', base=80),
+            tutor(2, 'Lessons are a conversation where we discuss and debate ideas.', base=79)]
+
+
+def test_search_does_not_wait_for_model_load(monkeypatch):
+    import threading
+    started = threading.Event()
+
+    class SlowEmbedder(sm.SentenceTransformerEmbedder):
+        _models, _loading, _errors = {}, set(), {}
+
+        def _model(self):
+            started.set()
+            raise sm.EmbeddingUnavailable('still downloading')
+
+    svc = sm.SemanticService(MemStore(), embedder=SlowEmbedder('slow-model'))
+    cfg = {**sm.config(), 'model': 'slow-model', 'model_id': 'slow-model'}
+    out, status = svc.rerank(_matches(), {'learning_needs': 'I learn best with diagrams'}, cfg)
+    assert status['reason'] == 'model_loading' and not status['applied']
+    assert [m['match_score'] for m in out] == [80, 79]                    # baseline, unchanged
+    assert started.wait(5)                                                 # loading began in the background
+
+
+def test_model_not_loaded_without_enough_memory(monkeypatch):
+    class TinyHost(sm.SentenceTransformerEmbedder):
+        _models, _loading, _errors = {}, set(), {}
+    monkeypatch.setattr(sm, 'available_memory_mb', lambda: 300)
+    emb = TinyHost('any-model')
+    with pytest.raises(sm.EmbeddingUnavailable, match='MB free'):
+        emb._model()
+    svc = sm.SemanticService(MemStore(), embedder=emb)
+    out, status = svc.rerank(_matches(), {'learning_needs': 'I learn best with diagrams'},
+                             {**sm.config(), 'model': 'any-model', 'model_id': 'any-model'})
+    assert status['reason'] == 'insufficient_memory' and out[0]['match_score'] == 80
+
+
+def test_no_training_text_from_searches_with_support_needs(client, people, stub, A, monkeypatch):
+    monkeypatch.setenv('SEMANTIC_COLLECT_TRAINING_TEXT', 'true')
+    _seed_tutors()
+    d = client.post('/api/match/prompt', json={'message': 'Secondary chemistry tutor please, I have ADHD and I like diagrams.',
+                                               'use_survey_defaults': False}, headers=people['h']['student']).get_json()
+    with A.app.app_context():
+        assert A.M.RecommendationLog.query.get(d['matching']['recommendation_id']).student_text is None

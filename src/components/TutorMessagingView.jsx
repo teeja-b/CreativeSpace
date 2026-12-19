@@ -629,7 +629,7 @@ const TutorMessagingView = ({
     return (
         <SafeAreaView style={styles.container}>
 
-            <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
                 {/* ── Header ── */}
                 <View style={styles.chatHeader}>
                     <TouchableOpacity onPress={handleBack} style={styles.backBtn}>

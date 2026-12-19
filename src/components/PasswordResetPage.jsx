@@ -12,6 +12,7 @@ import { Text, colors as C, font, radius, shadow } from '../theme';
 import { Lock, CheckCircle, AlertCircle, Eye, EyeOff, X } from 'lucide-react-native';
 import { storage } from '../utils/storage';
 import { API_URL } from '../utils/config';
+import { KeyboardSafe } from './shared';
 
 export default function PasswordResetPage({ onClose }) {
   const [currentPassword, setCurrentPassword] = useState('');
@@ -85,6 +86,7 @@ export default function PasswordResetPage({ onClose }) {
 
   return (
     <Modal transparent animationType="slide" visible>
+      <KeyboardSafe>
       <View style={styles.overlay}>
         <View style={styles.card}>
           <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
@@ -178,6 +180,7 @@ export default function PasswordResetPage({ onClose }) {
           </ScrollView>
         </View>
       </View>
+      </KeyboardSafe>
     </Modal>
   );
 }

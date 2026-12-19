@@ -180,6 +180,9 @@ def register(app, db, M, models, notify, safety=None, socketio=None):
                 'mode': b.mode, 'requirements': b.requirements, 'match_score': b.match_score,
                 'created_at': _iso(b.created_at), 'updated_at': _iso(b.updated_at),
                 'cancelled_by': b.cancelled_by,
+                'rated': bool(getattr(b, 'student_rated_at', None)),
+                'can_rate': (viewer_id == b.student_id and b.status == 'completed'
+                             and not getattr(b, 'student_rated_at', None)),
                 'tutor': {'id': tutor.id, 'name': tutor.full_name, 'profile_id': prof.id if prof else None,
                           'hourly_rate': prof.hourly_rate if prof else None,
                           'currency': (prof.price_currency if prof else None) or 'MUR'} if tutor else None,

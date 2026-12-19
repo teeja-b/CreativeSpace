@@ -16,6 +16,7 @@ import { Brain, BookOpen, Languages, Code, Zap, Clock, Star, CheckCircle, ArrowR
 import { storage } from '../utils/storage';
 
 import { API_URL } from '../utils/config';
+import { KeyboardSafe } from './shared';
 
 const StudentSurvey = ({ onComplete, onClose }) => {
     const [step, setStep] = useState(1);
@@ -320,6 +321,7 @@ const StudentSurvey = ({ onComplete, onClose }) => {
 
     return (
         <Modal transparent animationType="slide" visible>
+            <KeyboardSafe>
             <View style={[styles.overlay, !compact && styles.overlayCentered, padTop ? { paddingTop: padTop } : null]}>
                 <View style={[styles.sheet, !compact && styles.sheetFloating, { maxHeight: sheetMaxHeight }]}>
                     {/* Header */}
@@ -374,6 +376,7 @@ const StudentSurvey = ({ onComplete, onClose }) => {
                     </View>
                 </View>
             </View>
+            </KeyboardSafe>
         </Modal>
     );
 };
