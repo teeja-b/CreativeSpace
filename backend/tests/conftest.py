@@ -145,3 +145,31 @@ def next_weekday_local(weekday, days_ahead_min=2):
     while d.weekday() != weekday:
         d += timedelta(days=1)
     return d
+
+
+def open_session_chat(student_id, tutor_id, offset_minutes=0, minutes_left=120, paid=True, status='confirmed'):
+    """A booked session between student and tutor that is in progress now (confirmed and, by
+    default, paid), so their chat is open under the booking-based chat-access rules."""
+    A = app_module
+    now = datetime.utcnow().replace(microsecond=0)
+    with A.app.app_context():
+        b = A.Booking(student_id=student_id, tutor_id=tutor_id, subject='Mathematics', status=status,
+                      start_at=now - timedelta(minutes=10 + offset_minutes), end_at=now + timedelta(minutes=minutes_left),
+                      duration=60, date=now.date().isoformat(), time='10:00', reference=f'T{student_id}x{tutor_id}x{offset_minutes}',
+                      payment_status='paid' if paid else 'unpaid', paid_at=now if paid else None)
+        A.db.session.add(b)
+        A.db.session.commit()
+        return b.id
+
+
+@pytest.fixture
+def chats_open(people):
+    """Every student-tutor pair in `people` has an ongoing paid session (for tests about messaging
+    itself: moderation, blocking, reports)."""
+    ids = people['ids']
+    n = 0
+    for s in ('student', 'student2'):
+        for t in ('tutor', 'tutor2'):
+            open_session_chat(ids[s], ids[t], offset_minutes=n)
+            n += 1
+    return people

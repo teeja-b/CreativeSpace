@@ -1,3 +1,4 @@
+import pytest
 """Messaging safety: blocking (both directions), reporting, and messaging access control."""
 from conftest import send, socket_for
 
@@ -145,3 +146,11 @@ def test_report_categories_public(client):
     cats = client.get('/api/safety/report-categories').get_json()['categories']
     assert {c['id'] for c in cats} == {'harassment', 'abusive_language', 'sexual_content', 'grooming', 'child_safety',
                                         'spam_scam', 'other'}
+
+
+@pytest.fixture(autouse=True)
+def _booked_sessions_open_chat(chats_open):
+    """These tests are about messaging itself, so every student-tutor pair has a paid, ongoing
+    session (chat access is tested in test_chat_access.py)."""
+    yield
+

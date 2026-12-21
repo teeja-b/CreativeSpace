@@ -24,6 +24,7 @@ from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 
 import security
+import mock_payment
 from ext_models import ACTIVE_BOOKING_STATUSES, BOOKING_STATUSES
 
 UTC = ZoneInfo('UTC')
@@ -180,6 +181,9 @@ def register(app, db, M, models, notify, safety=None, socketio=None):
                 'mode': b.mode, 'requirements': b.requirements, 'match_score': b.match_score,
                 'created_at': _iso(b.created_at), 'updated_at': _iso(b.updated_at),
                 'cancelled_by': b.cancelled_by,
+                'payment': mock_payment.payment_summary(b),
+                'can_pay': (viewer_id == b.student_id and b.status == 'confirmed'
+                            and (b.payment_status or 'unpaid') != 'paid' and bool(b.end_at) and b.end_at > datetime.utcnow()),
                 'rated': bool(getattr(b, 'student_rated_at', None)),
                 'can_rate': (viewer_id == b.student_id and b.status == 'completed'
                              and not getattr(b, 'student_rated_at', None)),

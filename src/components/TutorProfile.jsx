@@ -189,6 +189,7 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
     const [localSpec, setLocalSpec] = useState('');
     const [localPhilo, setLocalPhilo] = useState('');
     const [localMaxStudents, setLocalMaxStudents] = useState('');
+    const [localLocation, setLocalLocation] = useState('');
 
     const [formData, setFormData] = useState({
         full_name: '', email: '', bio: '',
@@ -198,6 +199,7 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
         education: '', certifications: '', specializations: '',
         teaching_philosophy: '', min_session_length: '30',
         max_students: '10', preferred_age_groups: [], gender: '', support_needs: [],
+        modality: 'online', location: '',
     });
 
     const getToken = useCallback(async () => tokenProp || await storage.getItem('token'), [tokenProp]);
@@ -216,6 +218,7 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
             setLocalSpec(formData.specializations);
             setLocalPhilo(formData.teaching_philosophy);
             setLocalMaxStudents(formData.max_students);
+            setLocalLocation(formData.location || '');
         }
     }, [editing]);
 
@@ -234,6 +237,7 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
             specializations: localSpec,
             teaching_philosophy: localPhilo,
             max_students: localMaxStudents,
+            location: localLocation,
         }));
     };
 
@@ -279,6 +283,8 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
                 max_students: p.max_students || '10',
                 preferred_age_groups: p.preferred_age_groups || [],
                 support_needs: p.support_needs || [],
+                modality: p.modality || 'online',
+                location: p.location || '',
                 gender: u.gender || '',
             });
         } catch {
@@ -323,6 +329,7 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
         if (!data.years_experience) errs.push('Years of experience');
         if (!data.education?.trim()) errs.push('Education');
         if (!Object.values(data.schedule).some(Boolean)) errs.push('At least one availability slot');
+        if (data.modality !== 'online' && !(data.location || '').trim()) errs.push('Area for in-person lessons');
         return errs;
     };
 
@@ -344,6 +351,7 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
             specializations: localSpec,
             teaching_philosophy: localPhilo,
             max_students: localMaxStudents,
+            location: localLocation,
         };
 
         const errs = validateRequiredFields(finalData);
@@ -404,6 +412,8 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
                     max_students: finalData.max_students,
                     preferred_age_groups: finalData.preferred_age_groups,
                     support_needs: finalData.support_needs,
+                    modality: finalData.modality,                    // online | in_person | hybrid (both)
+                    location: finalData.modality === 'online' ? null : (finalData.location || '').trim(),
                     ...(profile_picture_url && { profile_picture: profile_picture_url }),
                 }),
             });
@@ -695,6 +705,32 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
                                         />
                                     </FieldBlock>
 
+                                    <FieldBlock label="Lesson types" required>
+                                        <ChipRow
+                                            value={formData.modality}
+                                            onChange={v => editing && update('modality', v)}
+                                            accent="#2F5BEA"
+                                            options={[
+                                                { value: 'online', label: 'Online' },
+                                                { value: 'in_person', label: 'In person' },
+                                                { value: 'hybrid', label: 'Both' },
+                                            ]}
+                                        />
+                                        {formData.modality === 'hybrid' ? (
+                                            <Text style={styles.lessonHint}>Students choose online or in person when they book.</Text>
+                                        ) : null}
+                                        {formData.modality !== 'online' && (editing
+                                            ? <TextInput
+                                                style={[styles.input, { marginTop: 8 }]}
+                                                value={localLocation}
+                                                onChangeText={setLocalLocation}
+                                                placeholder="Area for in-person lessons (e.g. Curepipe, Port Louis)"
+                                                placeholderTextColor="#9ca3af"
+                                                maxLength={120}
+                                            />
+                                            : <ValueText value={formData.location ? `In-person area: ${formData.location}` : ''} />)}
+                                    </FieldBlock>
+
                                     <FieldBlock label="Learning needs you can support">
                                         {editing
                                             ? <>
@@ -980,6 +1016,7 @@ const TutorProfile = ({ onClose, onAccountDeleted, visible = true, token: tokenP
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
+    lessonHint: { fontSize: 12, color: '#6b7280', marginTop: 6 },
     container: { flex: 1, backgroundColor: '#f8fafc' },
     flex: { flex: 1, minHeight: 0 },
     scrollContent: { width: '100%', maxWidth: CONTENT_WIDTH, alignSelf: 'center', paddingHorizontal: 12, paddingTop: 12, paddingBottom: 16 },

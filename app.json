@@ -59,6 +59,7 @@
           ]
         }
       ],
+      ["expo-camera", {"cameraPermission": "EduConnect uses the camera to scan payment QR codes."}],
       [
         "expo-image-picker",
         {

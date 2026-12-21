@@ -1,3 +1,4 @@
+import pytest
 """Administrator Reports Management: statistics, listing, evidence, status changes, actions, audit."""
 from conftest import send, socket_for
 
@@ -140,3 +141,11 @@ def test_reported_user_cannot_delete_account_during_review(client, app, people, 
     _setup_reports(client, app, people, A)
     r = client.delete('/api/user/delete-account', headers=people['h']['tutor'])
     assert r.status_code == 409
+
+
+@pytest.fixture(autouse=True)
+def _booked_sessions_open_chat(chats_open):
+    """These tests are about messaging itself, so every student-tutor pair has a paid, ongoing
+    session (chat access is tested in test_chat_access.py)."""
+    yield
+

@@ -51,6 +51,7 @@ DEFAULT_STATE = {
     'matched_once': False,
     'turns': 0,
     'last_results': [],            # [{tutor_id, name, group}]
+    'name_candidates': [],         # [{tutor_id, label}] while asking "which Mr Sharma?"
 }
 
 MAX_PER_GROUP = {'within': 5, 'slightly_above': 3, 'alternatives': 3, 'unconfirmed': 3}
@@ -556,12 +557,14 @@ def _result_quick_replies(req, state):
     return q
 
 
-def process_turn(message, requirements, state, *, interpret, run_match, explain):
+def process_turn(message, requirements, state, *, interpret, run_match, explain, answer=None, lookup=None):
     """One student message in, assistant messages out. See module docstring.
 
     interpret(message, prior_requirements, last_question_field) -> (extraction, source)
     run_match(requirements) -> (profile, matches, diagnostics)   # the real engine, verified tutors only
     explain(message, profile, matches) -> (matches, source)
+    answer(question) -> {'answer': str|None, 'subject': str|None}   # short answer to a subject question
+    lookup(name) -> [match dicts]                                    # verified tutors with that name
     """
     state = clean_state(state)
     req = apm.clean_requirements(requirements)
@@ -613,17 +616,48 @@ def process_turn(message, requirements, state, *, interpret, run_match, explain)
     result['interpretation_source'] = source
     extraction = dict(extraction or {})
 
-    # ----- a subject question, not a tutor request: answer nothing, search nothing ----------------
-    # (Groq classifies intent; the keyword fallback uses question wording.) Requirements are left
-    # untouched so a question like "what is photosynthesis?" doesn't silently set Biology.
+    # ----- "which Mr Sharma?": the student picked one of the names offered ---------------------------
+    picks = state.get('name_candidates') or []
+    if picks and lookup and text:
+        chosen = next((c for c in picks if text.strip().lower() == str(c.get('label', '')).strip().lower()), None)
+        if chosen is None:
+            chosen = next((c for c in picks if str(c.get('name', '')).strip().lower() == text.strip().lower()), None)
+        if chosen is not None:
+            state['name_candidates'] = []
+            found = [m for m in lookup(chosen['name']) if m.get('tutor_id') == chosen['tutor_id']]
+            return _lookup_reply(result, say, req, state, chosen['name'], found)
+    state['name_candidates'] = []
+
+    # ----- a specific tutor asked for by name: look them up, never substitute other tutors --------
+    name = extraction.get('tutor_name')
+    if name and lookup:
+        found = lookup(name)
+        if found or extraction.get('tutor_name_strong') or extraction.get('intent') == 'tutor_lookup':
+            result['tutor_lookup'] = True
+            return _lookup_reply(result, say, req, state, name, found)
+
+    # ----- a subject question: a short answer, then tutors for that subject ------------------------
+    # (Groq classifies intent; the keyword fallback uses question wording.) The answer is 2-3
+    # sentences; the subject (not the topic, which would become a hard filter) joins the
+    # requirements so the normal matching runs with the student's level, language, budget, etc.
+    answer_lead = None
     if extraction.get('intent') == 'general_question' and not it['go'] and not last_field:
-        subj = next(iter(extraction.get('subjects') or []), None)
-        offer = (f"Would you like me to find a {subj.title()} tutor who can go through it with you?" if subj
-                 else "Tell me the subject and your level, and I'll find a tutor who can go through it with you.")
-        say('message', "I'm EduConnect's tutor-matching assistant, so I don't answer subject questions myself. " + offer,
-            quick_replies=[f'Find me a {subj.title()} tutor'] if subj else [])
         result['general_question'] = True
-        return _finish(result, apm.clean_requirements(requirements), state)
+        ans = None
+        if answer:
+            try:
+                ans = answer(text) or None
+            except Exception:
+                ans = None
+        subj = next(iter(extraction.get('subjects') or []), None) or (ans or {}).get('subject')
+        short = (ans or {}).get('answer')
+        lead = short or "I can't give a quick answer to that right now."
+        if not subj:
+            say('message', lead + " Tell me the subject and your level, and I'll suggest a tutor who can explain it in more depth.")
+            return _finish(result, apm.clean_requirements(requirements), state)
+        extraction['subjects'] = [subj]
+        extraction['topics'] = []          # a question topic is not a requirement tutors must list
+        answer_lead = f"{lead}\n\nWould you like to connect with a {subj.title()} tutor who can explain this in more depth?"
 
     # soft-question answers
     short = len(text.split()) <= 6
@@ -712,7 +746,7 @@ def process_turn(message, requirements, state, *, interpret, run_match, explain)
         q = None             # in chat, an area is optional: asking would block the search the student expects
     if q:
         state['last_question_field'] = q['field']
-        lead = _ack(opener, result['changes'], req, state, for_question=True)
+        lead = answer_lead or _ack(opener, result['changes'], req, state, for_question=True)
         body = ' '.join(x for x in (lead, q['text']) if x)
         if support_line:
             body = support_line + ' ' + body if not lead else lead + ' ' + support_line + ' ' + q['text']
@@ -724,7 +758,7 @@ def process_turn(message, requirements, state, *, interpret, run_match, explain)
 
     # Nothing that affects the search changed (small talk, "either is fine", a repeat):
     # keep the results already on screen instead of searching again.
-    if (state.get('matched_once') and not it['go'] and not support_line
+    if (state.get('matched_once') and not it['go'] and not support_line and not answer_lead
             and _search_key(req, state) == _search_key(old_req, old_state)):
         return _unchanged_reply(result, say, req, state, it, answered_followup)
 
@@ -732,8 +766,41 @@ def process_turn(message, requirements, state, *, interpret, run_match, explain)
     lead = _ack(opener, result['changes'], req, state) if old_state.get('matched_once') else opener
     if not text:
         lead = ''
+    if answer_lead:
+        lead = answer_lead + ' These tutors could help:'
     return _match_and_reply(result, say, req, state, old_req, old_state, run_match, explain, it,
                             lead=lead, support_line=support_line, message=text)
+
+
+def _lookup_reply(result, say, req, state, name, found):
+    """Direct name search. Shows exactly the tutor(s) found; no semantic or other recommendations."""
+    pretty = ' '.join(w[:1].upper() + w[1:] for w in str(name).split())
+    if not found:
+        say('message', f"I couldn't find a tutor called {pretty} on EduConnect. Check the spelling, or tell me the "
+                       "subject and your level and I'll suggest tutors.",
+            quick_replies=[])
+        return _finish(result, req, state)
+    group = {'key': 'named', 'title': found[0]['tutor_name'] if len(found) == 1 else f'Tutors called {pretty}',
+             'subtitle': 'The tutor you asked for' if len(found) == 1 else 'Pick the one you mean', 'matches': found}
+    if len(found) == 1:
+        m = found[0]
+        state['last_results'] = [{'tutor_id': m['tutor_id'], 'name': m['tutor_name'], 'group': 'named'}]
+        say('results', f"Here is {m['tutor_name']}. Tap Book to choose a time for a session, or View profile for details.",
+            groups=[group], quick_replies=[])
+        return _finish(result, req, state)
+    labels = []
+    for m in found:
+        subj = ', '.join((m.get('expertise') or [])[:2])
+        label = f"{m['tutor_name']} ({subj})" if subj else m['tutor_name']
+        if label in labels:
+            label = f"{label} #{sum(1 for x in labels if x.startswith(label)) + 1}"
+        labels.append(label)
+    state['name_candidates'] = [{'tutor_id': m['tutor_id'], 'name': m['tutor_name'], 'label': l.strip()}
+                                for m, l in zip(found, labels)]
+    state['last_results'] = [{'tutor_id': m['tutor_id'], 'name': m['tutor_name'], 'group': 'named'} for m in found]
+    say('clarification', f"I found {len(found)} tutors called {pretty}. Which one do you mean?",
+        field='tutor', options=[l.strip() for l in labels], groups=[group])
+    return _finish(result, req, state)
 
 
 def _search_key(req, state):

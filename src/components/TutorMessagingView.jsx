@@ -1,6 +1,8 @@
 /**
  * TutorMessagingView.native.jsx
- * Tutor-side messaging with session time-limit support.
+ * Tutor-side messaging. Chat access follows the booking (server-enforced, chat_access.py): open once
+ * you confirm a session and the student pays (mock), closed when it ends. After an ended session the
+ * tutor can reopen the conversation for a chosen time; the student is notified.
  *
  * When a student's session expires the tutor sees a banner with a
  * "Reopen Session" button. Tapping it calls POST /api/sessions/<id>/reopen
@@ -37,10 +39,15 @@ import { api, getFreshAccessToken } from '../utils/auth';
 import ChatSafetyMenu from './ChatSafetyMenu';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
+// Time left before the chat closes: "2d 4h", "3:05:09" or "04:59"
 const fmtCountdown = secs => {
-    const m = Math.floor(secs / 60).toString().padStart(2, '0');
-    const s = (secs % 60).toString().padStart(2, '0');
-    return `${m}:${s}`;
+    const t = Math.max(0, Math.floor(secs || 0));
+    const d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600);
+    const m = Math.floor((t % 3600) / 60), s = t % 60;
+    const p = n => String(n).padStart(2, '0');
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}:${p(m)}:${p(s)}`;
+    return `${p(m)}:${p(s)}`;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -81,6 +88,9 @@ const TutorMessagingView = ({
     const [sessionData, setSessionData] = useState(null);
     const [secondsLeft, setSecondsLeft] = useState(0);
     const [reopenLoading, setReopenLoading] = useState(false);
+    const [closeLoading, setCloseLoading] = useState(false);
+    const [reopenError, setReopenError] = useState(null);
+    const lastStudentRef = useRef(null);
     const sessionTimerRef = useRef(null);
     const sessionPollRef = useRef(null);
     const bannerAnim = useRef(new Animated.Value(0)).current;
@@ -120,9 +130,14 @@ const TutorMessagingView = ({
     // Soft update: used for the 30s background poll. Does NOT bump timerKey,
     // so an already-running countdown interval isn't reset/jittered.
     const applySessionDataSoft = useCallback(data => {
-        setSessionData(data);
-        setSecondsLeft(Math.max(0, data.seconds_remaining || 0));
-        // timerKey unchanged — existing interval keeps ticking
+        setSessionData(prev => {
+            // the chat opened, closed or changed window: restart the countdown
+            if (!prev || prev.is_active !== data.is_active || prev.state !== data.state || prev.expires_at !== data.expires_at) {
+                setTimerKey(k => k + 1);
+            }
+            return data;
+        });
+        setSecondsLeft(Math.max(0, (data.is_active ? data.seconds_remaining : data.seconds_until_open) || 0));
     }, []);
 
     // Full update: used for initial load, session start, and socket-pushed
@@ -130,7 +145,7 @@ const TutorMessagingView = ({
     // depends on [timerKey]) actually (re)starts the interval.
     const applySessionData = useCallback(data => {
         setSessionData(data);
-        setSecondsLeft(Math.max(0, data.seconds_remaining || 0));
+        setSecondsLeft(Math.max(0, (data.is_active ? data.seconds_remaining : data.seconds_until_open) || 0));
         setTimerKey(k => k + 1);
     }, []);
 
@@ -152,8 +167,8 @@ const TutorMessagingView = ({
     }, [authToken, applySessionDataSoft]);
 
     const startOrFetchSession = useCallback(async (conv, studentId) => {
-        console.log('[SESSION] startOrFetchSession called with studentId:', studentId);
         if (!studentId) return;
+        lastStudentRef.current = studentId;
 
         try {
 
@@ -180,7 +195,7 @@ const TutorMessagingView = ({
     // Countdown tick
     useEffect(() => {
         if (sessionTimerRef.current) clearInterval(sessionTimerRef.current);
-        if (!sessionData?.is_active || secondsLeft <= 0) return;
+        if ((!sessionData?.is_active && sessionData?.state !== 'scheduled') || secondsLeft <= 0) return;
 
         sessionTimerRef.current = setInterval(() => {
             setSecondsLeft(prev => {
@@ -211,27 +226,65 @@ const TutorMessagingView = ({
     }, []);
 
     const handleReopenSession = async () => {
-        if (!sessionData?.id || reopenLoading) return;
+        if (!sessionData?.id || reopenLoading || !sessionData?.can_reopen) return;
         setReopenLoading(true);
+        setReopenError(null);
         try {
             const token = authToken || (await AsyncStorage.getItem('auth_token'));
             const res = await fetch(`${API_URL}/api/sessions/${sessionData.id}/reopen`, {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${token}` },
             });
+            const body = await res.json().catch(() => ({}));
             if (res.ok) {
-                const body = await res.json();
-                // Use applySessionData (not the soft version) here: the countdown
-                // interval was cleared once secondsLeft hit 0, so we need timerKey
-                // to bump in order to actually restart ticking after a reopen.
+                // applySessionData (not the soft version): bumps timerKey so the countdown restarts.
                 applySessionData(body);
+            } else {
+                setReopenError(body.error || 'Could not reopen the conversation.');
             }
         } catch (e) {
-            console.warn('[SESSION] Reopen failed:', e);
+            setReopenError('Could not reopen the conversation. Check your connection.');
         } finally {
             setReopenLoading(false);
         }
     };
+
+    // Close the conversation after the session ended (also ends a follow-up early)
+    const handleCloseSession = async () => {
+        if (!sessionData?.id || closeLoading || !sessionData?.can_close) return;
+        setCloseLoading(true);
+        setReopenError(null);
+        try {
+            const token = authToken || (await AsyncStorage.getItem('auth_token'));
+            const res = await fetch(`${API_URL}/api/sessions/${sessionData.id}/close`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            const body = await res.json().catch(() => ({}));
+            if (res.ok) applySessionData(body);
+            else setReopenError(body.error || 'Could not close the conversation.');
+        } catch (e) {
+            setReopenError('Could not close the conversation. Check your connection.');
+        } finally {
+            setCloseLoading(false);
+        }
+    };
+
+    const refreshSession = useCallback(async () => {
+        const studentId = lastStudentRef.current;
+        if (!studentId) return;
+        try {
+            const token = authToken || (await AsyncStorage.getItem('auth_token'));
+            const res = await fetch(`${API_URL}/api/sessions/status?student_id=${studentId}`,
+                { headers: { Authorization: `Bearer ${token}` } });
+            if (res.ok) {
+                const body = await res.json();
+                if (body.session) applySessionData(body.session);
+            }
+        } catch { /* keep the current state */ }
+    }, [authToken, applySessionData]);
+    const refreshSessionRef = useRef(refreshSession);
+    useEffect(() => { refreshSessionRef.current = refreshSession; }, [refreshSession]);
 
     // ── socket: Effect 1 ─────────────────────────────────────────────────────────
     useEffect(() => {
@@ -314,6 +367,11 @@ const TutorMessagingView = ({
             markOwn(messageId, { status: 'not_delivered', ...(dbMessageId ? { id: dbMessageId } : {}) });
             if (reason === 'blocked' || reason === 'restricted' || reason === 'suspended' || restricted) {
                 setSafety(s => ({ ...s, disabled: true, message }));
+            }
+            if (String(reason || '').startsWith('chat_')) {       // booking-based access changed: re-read it
+                refreshSessionRef.current?.();
+                showNotice({ title: 'Chat is closed', body: message, tone: 'warning' });
+                return;
             }
             showNotice({ title: 'Message not delivered', body: message, tone: 'danger' });
         };
@@ -416,7 +474,9 @@ const TutorMessagingView = ({
                 setMessages((data.messages || []).map(m => ({
                     ...m, isOwn: String(m.sender_id) === String(currentTutorUserId),
                 })));
-                setSafety({ disabled: data.can_message === false, message: data.messaging_disabled_message,
+                const chatLock = String(data.messaging_disabled_reason || '').startsWith('chat_');
+                setSafety({ disabled: data.can_message === false && !chatLock,
+                            message: chatLock ? null : data.messaging_disabled_message,
                             blockedByMe: !!conv.blockedByMe });
             } else setMessages([]);
         } catch { setMessages([]); }
@@ -439,7 +499,7 @@ const TutorMessagingView = ({
 
     // ── Send message ───────────────────────────────────────────────────────────────
     const sendMessage = async () => {
-        if (safety.disabled) return;
+        if (safety.disabled || sessionExpired) return;
         if (!newMessage.trim() && !attachmentFile) return;
         if (!socketRef.current?.connected) { console.error('❌ Socket not connected'); return; }
 
@@ -665,7 +725,10 @@ const TutorMessagingView = ({
                                 color={sessionExpired ? '#ef4444' : countdownColor}
                             />
                             <Text style={[styles.countdownText, { color: sessionExpired ? '#ef4444' : countdownColor }]}>
-                                {sessionExpired ? 'Expired' : fmtCountdown(secondsLeft)}
+                                {sessionExpired
+                                    ? (sessionData?.state === 'scheduled' ? `Opens in ${fmtCountdown(secondsLeft)}`
+                                        : sessionData?.state === 'ended' || sessionData?.state === 'closed' ? 'Ended' : 'Locked')
+                                    : fmtCountdown(secondsLeft)}
                             </Text>
                         </View>
                     )}
@@ -706,35 +769,54 @@ const TutorMessagingView = ({
                     </View>
                 )}
 
-                {/* ── Session-expired tutor banner ── */}
-                {sessionExpired && (
+                {/* ── Chat closed / follow-up banner (tutor) ── */}
+                {(sessionExpired || sessionData?.state === 'reopened') && (
                     <Animated.View
                         style={[
                             styles.expiredBanner,
-                            { transform: [{ translateY: bannerTranslate }] },
+                            sessionExpired && { transform: [{ translateY: bannerTranslate }] },
                         ]}
                     >
                         <View style={styles.expiredBannerLeft}>
-                            <Icon name="alert-circle" size={18} color="#b45309" />
-                            <View>
-                                <Text style={styles.expiredBannerTitle}>Session time ended</Text>
+                            <Icon name={sessionData?.state === 'reopened' ? 'message-circle' : 'alert-circle'} size={18} color="#b45309" />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.expiredBannerTitle}>{sessionData?.title || 'Chat closed'}</Text>
                                 <Text style={styles.expiredBannerSub}>
-                                    Student messaging and calls are paused
+                                    {sessionData?.message || 'Messaging and calls are paused.'}
                                 </Text>
+                                {reopenError ? <Text style={styles.reopenErrorText}>{reopenError}</Text> : null}
+                                {sessionData?.can_reopen || sessionData?.can_close ? (
+                                    <View style={styles.bannerActions}>
+                                        {sessionData?.can_reopen ? (
+                                            <TouchableOpacity
+                                                style={[styles.reopenBtn, reopenLoading && styles.reopenBtnLoading]}
+                                                onPress={handleReopenSession} disabled={reopenLoading || closeLoading}
+                                                accessibilityRole="button" accessibilityLabel="Reopen chat for 30 minutes">
+                                                {reopenLoading
+                                                    ? <ActivityIndicator size="small" color="#fff" />
+                                                    : <>
+                                                        <Icon name="refresh-cw" size={13} color="#fff" />
+                                                        <Text style={styles.reopenBtnText}>Reopen for 30 min</Text>
+                                                    </>}
+                                            </TouchableOpacity>
+                                        ) : null}
+                                        {sessionData?.can_close ? (
+                                            <TouchableOpacity
+                                                style={styles.closeChatBtn}
+                                                onPress={handleCloseSession} disabled={reopenLoading || closeLoading}
+                                                accessibilityRole="button" accessibilityLabel="Close conversation">
+                                                {closeLoading
+                                                    ? <ActivityIndicator size="small" color="#b45309" />
+                                                    : <>
+                                                        <Icon name="lock" size={13} color="#b45309" />
+                                                        <Text style={styles.closeChatBtnText}>Close chat</Text>
+                                                    </>}
+                                            </TouchableOpacity>
+                                        ) : null}
+                                    </View>
+                                ) : null}
                             </View>
                         </View>
-                        <TouchableOpacity
-                            style={[styles.reopenBtn, reopenLoading && styles.reopenBtnLoading]}
-                            onPress={handleReopenSession}
-                            disabled={reopenLoading}
-                        >
-                            {reopenLoading
-                                ? <ActivityIndicator size="small" color="#fff" />
-                                : <>
-                                    <Icon name="refresh-cw" size={13} color="#fff" />
-                                    <Text style={styles.reopenBtnText}>Reopen</Text>
-                                </>}
-                        </TouchableOpacity>
                     </Animated.View>
                 )}
 
@@ -789,6 +871,14 @@ const TutorMessagingView = ({
                         <View style={styles.safetyLocked}>
                             <Icon name="slash" size={15} color="#9CA3AF" />
                             <Text style={styles.safetyLockedText}>{safety.message || 'You can no longer message this user.'}</Text>
+                        </View>
+                    ) : sessionExpired ? (
+                        <View style={styles.safetyLocked}>
+                            <Icon name="lock" size={15} color="#9CA3AF" />
+                            <Text style={styles.safetyLockedText}>
+                                {sessionData?.state === 'ended' && sessionData?.can_reopen ? 'Session ended. Reopen the chat to message this student.'
+                                    : sessionData?.title || 'Chat is closed'}
+                            </Text>
                         </View>
                     ) : (<>
                     {attachmentFile && (
@@ -913,6 +1003,11 @@ const styles = StyleSheet.create({
     expiredBannerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
     expiredBannerTitle: { fontSize: 13, fontWeight: '700', color: '#92400e' },
     expiredBannerSub: { fontSize: 11, color: '#b45309', marginTop: 1 },
+    bannerActions: { flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' },
+    closeChatBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 14,
+                    borderRadius: 10, borderWidth: 1, borderColor: '#F59E0B', backgroundColor: '#fff' },
+    closeChatBtnText: { fontSize: 13, fontWeight: '700', color: '#b45309' },
+    reopenErrorText: { fontSize: 12, color: '#B91C1C', marginTop: 6 },
     reopenBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: C.primary, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 8, marginLeft: 10, flexShrink: 0 },
     reopenBtnLoading: { opacity: 0.7 },
     reopenBtnText: { color: '#fff', fontSize: 13, fontWeight: '600' },

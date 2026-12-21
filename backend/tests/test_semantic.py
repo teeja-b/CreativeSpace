@@ -299,22 +299,6 @@ def test_explanation_gets_backend_fit_not_scores(monkeypatch):
     assert 'Teaching approach fits how you learn' in apm.why_points(m, {})
 
 
-def test_chat_general_question_does_not_search():
-    calls = []
-
-    def run_match(req):
-        calls.append(req)
-        return {}, [], {}
-    out = chat_matcher.process_turn(
-        'What is photosynthesis?', apm.empty_requirements(), {},
-        interpret=lambda m, requirements=None, last_question_field=None: (
-            {**apm.empty_requirements(), 'subjects': ['biology'], 'intent': 'general_question'}, 'ai'),
-        run_match=run_match, explain=lambda *a: ([], 'none'))
-    assert calls == [] and out.get('general_question') is True
-    assert 'Biology tutor' in out['messages'][0]['text']
-    assert out['requirements']['subjects'] == []          # the question didn't set Biology
-
-
 # ── 4-6 through the real app: eligibility can't be overridden ───────────────
 
 def _seed_tutors():

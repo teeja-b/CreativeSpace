@@ -48,6 +48,8 @@ const TutorOnboarding = ({ onComplete, onSkip, visible = true }) => {
     languages: [],
     availability: { morning: false, afternoon: false, evening: false, weekends: false },
     teaching_style: 'adaptive',
+    modality: 'online',          // online | in_person | hybrid (both): students choose per booking
+    location: '',                // area for in-person lessons
     years_experience: '',
     education: '',
     gender: '',
@@ -74,6 +76,8 @@ const TutorOnboarding = ({ onComplete, onSkip, visible = true }) => {
               languages: data.profile.languages || [],
               availability: data.profile.availability || { morning: false, afternoon: false, evening: false, weekends: false },
               teaching_style: data.profile.teaching_style || 'adaptive',
+              modality: data.profile.modality || 'online',
+              location: data.profile.location || '',
               years_experience: data.profile.years_experience || '',
               education: data.profile.education || '',
               gender: data.profile.gender || '',
@@ -124,7 +128,8 @@ const TutorOnboarding = ({ onComplete, onSkip, visible = true }) => {
     switch (currentStep) {
       case 1: return formData.expertise.length > 0;
       case 2: return formData.bio.length >= 20;
-      case 3: return formData.hourly_rate && parseFloat(formData.hourly_rate) > 0;
+      case 3: return formData.hourly_rate && parseFloat(formData.hourly_rate) > 0
+        && (formData.modality === 'online' || formData.location.trim().length >= 2);
       case 4: return formData.languages.length > 0;
       case 5: return Object.values(formData.availability).some(Boolean);
       default: return false;
@@ -135,6 +140,7 @@ const TutorOnboarding = ({ onComplete, onSkip, visible = true }) => {
     if (formData.expertise.length === 0) { Alert.alert('Missing', 'Add at least one subject'); setCurrentStep(1); return; }
     if (!formData.bio || formData.bio.length < 20) { Alert.alert('Missing', 'Write a bio (min 20 chars)'); setCurrentStep(2); return; }
     if (!formData.hourly_rate || parseFloat(formData.hourly_rate) <= 0) { Alert.alert('Missing', 'Set your hourly rate'); setCurrentStep(3); return; }
+    if (formData.modality !== 'online' && formData.location.trim().length < 2) { Alert.alert('Missing', 'Add the area where you teach in person'); setCurrentStep(3); return; }
     if (formData.languages.length === 0) { Alert.alert('Missing', 'Add at least one language'); setCurrentStep(4); return; }
 
     setSaving(true);
@@ -325,6 +331,37 @@ const TutorOnboarding = ({ onComplete, onSkip, visible = true }) => {
           ))}
         </View>
       </View>
+      <View style={styles.fieldBlock}>
+        <Text style={styles.fieldLabel}>Lesson types</Text>
+        <View style={styles.optionCol}>
+          {[
+            { value: 'online', label: 'Online only' },
+            { value: 'in_person', label: 'In person only' },
+            { value: 'hybrid', label: 'Both: students choose online or in person when booking' },
+          ].map(opt => (
+            <TouchableOpacity
+              key={opt.value}
+              style={[styles.optionRow, formData.modality === opt.value && styles.optionRowActive]}
+              onPress={() => update('modality', opt.value)}
+              accessibilityRole="radio" accessibilityState={{ selected: formData.modality === opt.value }}
+            >
+              <Text style={[styles.optionText, formData.modality === opt.value && styles.optionTextActive]}>
+                {opt.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        {formData.modality !== 'online' && (
+          <TextInput
+            style={[styles.input, { marginTop: 10 }]}
+            value={formData.location}
+            onChangeText={t => update('location', t)}
+            placeholder="Area for in-person lessons (e.g. Curepipe, Port Louis)"
+            placeholderTextColor="#9CA3AF"
+            maxLength={120}
+          />
+        )}
+      </View>
     </View>
   );
 
@@ -400,6 +437,10 @@ const TutorOnboarding = ({ onComplete, onSkip, visible = true }) => {
         <Text style={styles.summaryTitle}>Review Your Profile</Text>
         <Text style={styles.summaryLine}>✓ Expertise: {formData.expertise.join(', ') || 'None'}</Text>
         <Text style={styles.summaryLine}>✓ Rate: RS {formData.hourly_rate}/hour</Text>
+        <Text style={styles.summaryLine}>
+          ✓ Lessons: {formData.modality === 'hybrid' ? 'Online and in person' : formData.modality === 'in_person' ? 'In person' : 'Online'}
+          {formData.modality !== 'online' && formData.location ? ` · ${formData.location}` : ''}
+        </Text>
         <Text style={styles.summaryLine}>✓ Languages: {formData.languages.join(', ') || 'None'}</Text>
         <Text style={styles.summaryLine}>✓ Available: {Object.entries(formData.availability).filter(([, v]) => v).map(([k]) => k).join(', ') || 'None'}</Text>
         <Text style={styles.summaryLine}>

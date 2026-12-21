@@ -22,9 +22,12 @@ import { saveSession } from '../utils/auth';
 // ── Floating Label Input ──────────────────────────────────────────────────────
 const FloatingInput = ({
   label, value, onChangeText, error,
-  secureTextEntry, keyboardType, autoCapitalize,
+  secureTextEntry, keyboardType, autoCapitalize, autoComplete,
   rightElement, returnKeyType, onSubmitEditing, inputRef,
 }) => {
+  // A password box (hidden or shown): no auto-capitalising, autocorrect or spell-check. On Android these
+  // make the keyboard re-process the hidden text on every letter, so the cursor keeps re-blinking.
+  const isPassword = secureTextEntry !== undefined;
   const [focused, setFocused] = useState(false);
   const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
 
@@ -53,13 +56,20 @@ const FloatingInput = ({
         <TextInput
           ref={inputRef}
           style={fi.input}
-          value={value}
+          // Password boxes keep their own text (uncontrolled) and only report changes. Setting the text
+          // back from React on every key press makes Android restart the cursor blink with each letter.
+          {...(isPassword ? { defaultValue: value } : { value })}
           onChangeText={onChangeText}
           onFocus={onFocus}
           onBlur={onBlur}
           secureTextEntry={secureTextEntry}
           keyboardType={keyboardType}
-          autoCapitalize={autoCapitalize ?? 'sentences'}
+          autoCapitalize={isPassword ? 'none' : (autoCapitalize ?? 'sentences')}
+          autoCorrect={isPassword ? false : undefined}
+          spellCheck={isPassword ? false : undefined}
+          autoComplete={autoComplete ?? (isPassword ? 'password' : undefined)}
+          textContentType={isPassword ? (autoComplete === 'new-password' ? 'newPassword' : 'password') : undefined}
+          importantForAutofill={isPassword ? 'yes' : undefined}
           returnKeyType={returnKeyType}
           onSubmitEditing={onSubmitEditing}
           blurOnSubmit={false}
@@ -252,7 +262,7 @@ export const EnhancedRegisterModal = ({ onClose, onSuccess }) => {
       />
       <FloatingInput
         label="Password" value={form.password} onChangeText={v => set('password', v)}
-        error={errors.password} secureTextEntry={!showPw}
+        error={errors.password} secureTextEntry={!showPw} autoComplete="new-password"
         returnKeyType="next" onSubmitEditing={() => refs.confirm.current?.focus()}
         inputRef={refs.password}
         rightElement={
@@ -266,7 +276,7 @@ export const EnhancedRegisterModal = ({ onClose, onSuccess }) => {
       )}
       <FloatingInput
         label="Confirm password" value={form.confirmPassword} onChangeText={v => set('confirmPassword', v)}
-        error={errors.confirmPassword} secureTextEntry={!showPw}
+        error={errors.confirmPassword} secureTextEntry={!showPw} autoComplete="new-password"
         returnKeyType="done" onSubmitEditing={handleSubmit}
         inputRef={refs.confirm}
       />

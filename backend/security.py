@@ -350,6 +350,8 @@ ROUTE_LIMITS = {
     'chat_send_message': '30/minute;400/hour',
     'match_feedback': '30/hour',
     'quick feedback': '30/hour',          # session ratings (also gated by completed lessons)
+    'payment_qr': '20/minute;100/hour',   # mock QR payment codes
+    'payment_confirm': '20/minute;60/hour',
     'record-outcome': '30/hour',
 }
 

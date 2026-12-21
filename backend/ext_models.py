@@ -256,5 +256,14 @@ EXTRA_COLUMNS = {
         'cancelled_by': 'INTEGER',
         'match_score': 'FLOAT',
         'student_rated_at': 'TIMESTAMP',     # set when the student rates this completed lesson (once)
+        # mock QR payment (mock_payment.py); chat opens when confirmed AND paid
+        'payment_status': "VARCHAR(20) DEFAULT 'unpaid'",
+        'payment_token': 'VARCHAR(64)',
+        'payment_token_expires_at': 'TIMESTAMP',
+        'paid_at': 'TIMESTAMP',
+        'payment_method': 'VARCHAR(30)',
+        'payment_amount': 'FLOAT',
+        'payment_currency': 'VARCHAR(3)',
     },
+    'tutoring_session': {'booking_id': 'INTEGER'},   # tutor reopenings are linked to the booking
 }

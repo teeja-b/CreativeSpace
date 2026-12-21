@@ -575,10 +575,12 @@ const ChatTutorCard = ({ match, profile, isSelected, onViewProfile, onMessage, o
                         {rate}{modalityText(match) ? <Text style={cs.cardSub}>{'  ·  '}{modalityText(match)}</Text> : null}
                     </Text>
                 </View>
-                <View style={[cs.scoreBox, { backgroundColor: tone.bg }]}>
-                    <Text style={[cs.score, { color: tone.fg }]}>{match.match_score}%</Text>
-                    <Text style={[cs.scoreLabel, { color: tone.fg }]}>match</Text>
-                </View>
+                {match.match_score != null ? (
+                    <View style={[cs.scoreBox, { backgroundColor: tone.bg }]}>
+                        <Text style={[cs.score, { color: tone.fg }]}>{match.match_score}%</Text>
+                        <Text style={[cs.scoreLabel, { color: tone.fg }]}>match</Text>
+                    </View>
+                ) : null}
             </View>
             <View style={cs.cardFacts}>
                 <CardFact icon={BookOpen} muted={!subjects.length}>{subjects.length ? subjects.slice(0, 3).join(', ') + (subjects.length > 3 ? ` +${subjects.length - 3}` : '') : 'Subjects not listed'}</CardFact>
@@ -603,7 +605,7 @@ const ChatTutorCard = ({ match, profile, isSelected, onViewProfile, onMessage, o
                 </TouchableOpacity>
                 {onMessage && <TouchableOpacity onPress={onMessage} style={cs.smallBtn} accessibilityRole="button"><Text style={cs.smallBtnText}>Message</Text></TouchableOpacity>}
                 <TouchableOpacity onPress={onSelect} style={[cs.smallBtn, cs.smallBtnPrimary, isSelected && { backgroundColor: colors.success }]} accessibilityRole="button">
-                    <Text style={[cs.smallBtnText, { color: '#fff' }]}>{isSelected ? 'Selected' : 'Choose'}</Text>
+                    <Text style={[cs.smallBtnText, { color: '#fff' }]}>{isSelected ? 'Selected' : 'Book'}</Text>
                 </TouchableOpacity>
             </View>
         </View>

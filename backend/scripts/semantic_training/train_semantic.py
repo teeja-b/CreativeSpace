@@ -43,14 +43,30 @@ class _InMemoryEmbedder:
 
 
 def _st_imports():
-    try:  # sentence-transformers 3.x - 5.x
-        from sentence_transformers import (SentenceTransformer, SentenceTransformerTrainer,
-                                           SentenceTransformerTrainingArguments, losses)
-        from sentence_transformers.training_args import BatchSamplers
-        from sentence_transformers.evaluation import InformationRetrievalEvaluator
+    """New module locations (sentence-transformers 6+), falling back to the old ones (3.x - 5.x)."""
+    try:
+        from sentence_transformers import SentenceTransformer, SentenceTransformerTrainer, SentenceTransformerTrainingArguments
     except ImportError:
         sys.exit('Training libraries missing. Run: pip install -r requirements-training.txt')
+    try:
+        from sentence_transformers.sentence_transformer import losses
+        from sentence_transformers.sentence_transformer.training_args import BatchSamplers
+        from sentence_transformers.sentence_transformer.evaluation import InformationRetrievalEvaluator
+    except ImportError:
+        from sentence_transformers import losses
+        from sentence_transformers.training_args import BatchSamplers
+        from sentence_transformers.evaluation import InformationRetrievalEvaluator
     return SentenceTransformer, SentenceTransformerTrainer, SentenceTransformerTrainingArguments, losses, BatchSamplers, InformationRetrievalEvaluator
+
+
+def _warmup_args(ratio=0.1):
+    """Transformers 5+ takes the warm-up share as a float in warmup_steps; 4.x uses warmup_ratio."""
+    try:
+        import transformers
+        major = int(transformers.__version__.split('.')[0])
+    except (ImportError, ValueError):
+        major = 4
+    return {'warmup_steps': ratio} if major >= 5 else {'warmup_ratio': ratio}
 
 
 def freeze_word_embeddings(model):
@@ -195,7 +211,7 @@ def main():
     before = labelled_eval(_InMemoryEmbedder(model, qp, pp), a.base_model)
 
     args = Args(output_dir=os.path.join(out, '_checkpoints'), num_train_epochs=a.epochs,
-                per_device_train_batch_size=a.batch_size, learning_rate=a.learning_rate, warmup_ratio=0.1,
+                per_device_train_batch_size=a.batch_size, learning_rate=a.learning_rate, **_warmup_args(0.1),
                 batch_sampler=BatchSamplers.NO_DUPLICATES, seed=a.seed, fp16=False, use_cpu=(device == 'cpu'),
                 eval_strategy='epoch' if evaluator else 'no', save_strategy='no', logging_steps=10, report_to=[])
     trainer = Trainer(model=model, args=args, train_dataset=Dataset.from_list(train_data),

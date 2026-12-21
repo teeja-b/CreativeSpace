@@ -2,12 +2,13 @@
 // Both read GET /api/bookings/mine (the server decides the view from the role), so
 // a status change made by one side shows up for the other on the next load or
 // as soon as a booking notification arrives over the socket.
-import { CalendarClock, CheckCircle, RefreshCw, Star, XCircle } from 'lucide-react-native';
+import { CalendarClock, CheckCircle, CreditCard, RefreshCw, Star, XCircle } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, EmptyState, PAGE_WIDTH, Text, colors } from '../theme';
 import { api } from '../utils/auth';
 import { TutorRatingModal } from './AITutorMatch';
+import MockPayment from './MockPayment';
 import { Banner, Chip, ConfirmDialog, StatusPill, fmtDateTime } from './shared';
 
 const TABS = {
@@ -29,6 +30,7 @@ export default function MyBookings({ role = 'student', socket, onOpenAvailabilit
     const [reason, setReason] = useState('');
     const [busy, setBusy] = useState(null);
     const [rateTarget, setRateTarget] = useState(null);  // completed booking being rated
+    const [payTarget, setPayTarget] = useState(null);    // confirmed booking being paid (mock)
 
     const load = useCallback(async (silent) => {
         if (!silent) setLoading(true);
@@ -41,7 +43,7 @@ export default function MyBookings({ role = 'student', socket, onOpenAvailabilit
     useEffect(() => { load(); }, [load]);
     useEffect(() => {
         if (!socket) return undefined;
-        const onNote = (n) => { if (String(n?.kind || '').startsWith('booking_')) load(true); };
+        const onNote = (n) => { if (String(n?.kind || '').startsWith('booking_') || n?.kind === 'chat_reopened') load(true); };
         socket.on('notification', onNote);
         return () => socket.off('notification', onNote);
     }, [socket, load]);
@@ -98,6 +100,15 @@ export default function MyBookings({ role = 'student', socket, onOpenAvailabilit
                         <Text style={st.ref}>Ref {b.reference}{b.timezone ? ` · tutor time ${b.local_time} (${b.timezone})` : ''}</Text>
                         {b.requirements ? <Text style={st.notes}>“{b.requirements}”</Text> : null}
                         {b.status_reason ? <Text style={st.reason}>Reason: {b.status_reason}</Text> : null}
+                        {['confirmed', 'completed'].includes(b.status) ? (
+                            <Text style={[st.payLine, b.payment?.status === 'paid' ? st.payPaid : st.payDue]}>
+                                {b.payment?.status === 'paid'
+                                    ? `✓ Paid (test payment) · chat opens at session time`
+                                    : role === 'student'
+                                        ? 'Awaiting payment · pay so chat opens at session time'
+                                        : 'Awaiting student payment'}
+                            </Text>
+                        ) : null}
                         <View style={st.actions}>
                             {role === 'tutor' && b.status === 'pending' ? (
                                 <>
@@ -110,6 +121,10 @@ export default function MyBookings({ role = 'student', socket, onOpenAvailabilit
                             {role === 'tutor' && b.status === 'confirmed' && new Date(b.start_at) <= new Date() ? (
                                 <Button label="Mark completed" variant="soft" style={{ flex: 1 }} loading={busy === `${b.id}:complete`}
                                     onPress={() => act(b, 'complete')} />
+                            ) : null}
+                            {role === 'student' && b.can_pay ? (
+                                <Button label="Pay now (test)" icon={CreditCard} style={{ flex: 1 }}
+                                    onPress={() => setPayTarget(b)} />
                             ) : null}
                             {role === 'student' && b.can_rate ? (
                                 <Button label="Rate lesson" variant="soft" icon={Star} style={{ flex: 1 }}
@@ -141,6 +156,10 @@ export default function MyBookings({ role = 'student', socket, onOpenAvailabilit
                 busy={!!busy} error={dialog?.error}
                 onClose={() => setDialog(null)}
                 onConfirm={() => act(dialog.booking, dialog.kind, { reason: reason.trim() || undefined })} />
+            {payTarget && (
+                <MockPayment booking={payTarget} onClose={() => { setPayTarget(null); load(true); }}
+                    onPaid={() => { setNotice('Payment complete. Chat with your tutor opens when the session starts.'); load(true); }} />
+            )}
             {rateTarget && (
                 <TutorRatingModal visible tutorId={rateTarget.tutor?.id} tutorName={rateTarget.tutor?.name}
                     bookingId={rateTarget.id}
@@ -153,6 +172,9 @@ export default function MyBookings({ role = 'student', socket, onOpenAvailabilit
 
 const st = StyleSheet.create({
     rated: { flex: 1, alignSelf: 'center', fontSize: 13, color: colors.textMuted },
+    payLine: { fontSize: 13, fontWeight: '600', marginTop: 6 },
+    payPaid: { color: colors.success },
+    payDue: { color: '#B45309' },
     page: { padding: 14, width: '100%', maxWidth: PAGE_WIDTH, alignSelf: 'center', paddingBottom: 40 },
     titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
     title: { fontSize: 22, fontWeight: '800', color: colors.text },

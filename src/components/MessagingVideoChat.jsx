@@ -1,6 +1,8 @@
 /**
  * MessagingVideoChat.native.jsx
- * Student-side messaging with 1-hour session time-limit.
+ * Student-side messaging. Chat access follows the booking (server-enforced, chat_access.py):
+ * open once the tutor has confirmed a session AND the student has paid (mock QR payment), closed
+ * automatically when the session ends, reopenable only by the tutor.
  *
  * Session lifecycle:
  *  - Session is started (POST /api/sessions/start) when a conversation is opened.
@@ -40,12 +42,18 @@ import VoiceCall from './VoiceCall';
 import { API_URL } from '../utils/config';
 import { api, getFreshAccessToken } from '../utils/auth';
 import ChatSafetyMenu from './ChatSafetyMenu';
+import MockPayment from './MockPayment';
 
 // ─── tiny helpers ────────────────────────────────────────────────────────────
+// Time left before the chat closes: "2d 4h", "3:05:09" or "04:59"
 const fmtCountdown = secs => {
-    const m = Math.floor(secs / 60).toString().padStart(2, '0');
-    const s = (secs % 60).toString().padStart(2, '0');
-    return `${m}:${s}`;
+    const t = Math.max(0, Math.floor(secs || 0));
+    const d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600);
+    const m = Math.floor((t % 3600) / 60), s = t % 60;
+    const p = n => String(n).padStart(2, '0');
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}:${p(m)}:${p(s)}`;
+    return `${p(m)}:${p(s)}`;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -98,6 +106,8 @@ const MessagingVideoChat = ({
     const [sessionData, setSessionData] = useState(null);
     // sessionData shape: { id, status, is_active, seconds_remaining, expires_at }
     const [secondsLeft, setSecondsLeft] = useState(0);
+    const [payBooking, setPayBooking] = useState(null);   // booking being paid from the locked chat
+    const lastTutorRef = useRef(null);
     const sessionTimerRef = useRef(null);
     const sessionPollRef = useRef(null);
     const expiredFadeAnim = useRef(new Animated.Value(0)).current;
@@ -134,9 +144,11 @@ const MessagingVideoChat = ({
         : null;
 
     // ── session helpers ─────────────────────────────────────────────────────────
+    // While open the countdown shows the time until the chat closes; for a booked, paid session that
+    // hasn't started it counts down to the opening.
     const applySessionData = useCallback(data => {
         setSessionData(data);
-        setSecondsLeft(data.seconds_remaining || 0);
+        setSecondsLeft((data.is_active ? data.seconds_remaining : data.seconds_until_open) || 0);
         setTimerKey(k => k + 1);
     }, []);
 
@@ -156,9 +168,26 @@ const MessagingVideoChat = ({
             } catch { /* network blip – ignore */ }
         }, 30_000); // poll every 30 s
     }, [authToken, applySessionData]);
+    const refreshSession = useCallback(async () => {
+        const tutorUserId = lastTutorRef.current;
+        if (!tutorUserId) return;
+        try {
+            const token = authToken || (await AsyncStorage.getItem('auth_token'));
+            const res = await fetch(`${API_URL}/api/sessions/status?tutor_user_id=${tutorUserId}`,
+                { headers: { Authorization: `Bearer ${token}` } });
+            if (res.ok) {
+                const body = await res.json();
+                if (body.session) applySessionData(body.session);
+            }
+        } catch { /* keep the current state */ }
+    }, [authToken, applySessionData]);
+    const refreshSessionRef = useRef(refreshSession);
+    useEffect(() => { refreshSessionRef.current = refreshSession; }, [refreshSession]);
+
     const startOrFetchSession = useCallback(async conv => {
         const tutorUserId = conv.tutorUserId || conv.partnerId;
         if (!tutorUserId) return;
+        lastTutorRef.current = tutorUserId;
         try {
             const token = authToken || (await AsyncStorage.getItem('auth_token'));
             console.log('[SESSION] Starting session, token:', token ? 'exists' : 'MISSING');
@@ -182,7 +211,7 @@ const MessagingVideoChat = ({
     // Countdown tick
     useEffect(() => {
         if (sessionTimerRef.current) clearInterval(sessionTimerRef.current);
-        if (!sessionData?.is_active || secondsLeft <= 0) return;
+        if ((!sessionData?.is_active && sessionData?.state !== 'scheduled') || secondsLeft <= 0) return;
 
         sessionTimerRef.current = setInterval(() => {
             setSecondsLeft(prev => {
@@ -293,6 +322,11 @@ const MessagingVideoChat = ({
             markOwn(messageId, { status: 'not_delivered', ...(dbMessageId ? { id: dbMessageId } : {}) });
             if (reason === 'blocked' || reason === 'restricted' || reason === 'suspended' || restricted) {
                 setSafety(s => ({ ...s, disabled: true, message }));
+            }
+            if (String(reason || '').startsWith('chat_')) {       // booking-based access changed: re-read it
+                refreshSessionRef.current?.();
+                showNotice({ title: 'Chat is closed', body: message, tone: 'warning' });
+                return;
             }
             showNotice({ title: 'Message not delivered', body: message, tone: 'danger' });
         };
@@ -408,8 +442,12 @@ const MessagingVideoChat = ({
                 setMessages((data.messages || []).map(m => ({
                     ...m, isOwn: String(m.sender_id) === String(currentUserId),
                 })));
-                setSafety({ disabled: data.can_message === false, message: data.messaging_disabled_message,
+                // A closed chat (booking-based) is shown by the session panel, not as a block
+                const chatLock = String(data.messaging_disabled_reason || '').startsWith('chat_');
+                setSafety({ disabled: data.can_message === false && !chatLock,
+                            message: chatLock ? null : data.messaging_disabled_message,
                             blockedByMe: !!conv.blockedByMe });
+                if (data.chat_access) applySessionData(data.chat_access);
             } else setMessages([]);
         } catch { setMessages([]); }
         finally { setLoading(false); }
@@ -754,7 +792,10 @@ const MessagingVideoChat = ({
                         <View style={[styles.countdownBadge, { borderColor: countdownColor }]}>
                             <Icon name="clock" size={11} color={countdownColor} />
                             <Text style={[styles.countdownText, { color: countdownColor }]}>
-                                {sessionData.is_active ? fmtCountdown(secondsLeft) : 'Ended'}
+                                {sessionData.is_active
+                                    ? fmtCountdown(secondsLeft)
+                                    : sessionData.state === 'scheduled' ? `Opens in ${fmtCountdown(secondsLeft)}`
+                                        : (sessionData.state === 'ended' || sessionData.state === 'closed' ? 'Ended' : 'Locked')}
                             </Text>
                         </View>
                     )}
@@ -824,18 +865,43 @@ const MessagingVideoChat = ({
                             <View style={styles.expiredIconCircle}>
                                 <Icon name="clock" size={32} color="#f59e0b" />
                             </View>
-                            <Text style={styles.expiredTitle}>Session Time Ended</Text>
+                            <Text style={styles.expiredTitle}>{sessionData?.title || 'Chat closed'}</Text>
                             <Text style={styles.expiredBody}>
-                                Your 1-hour tutoring session has ended.{'\n'}
-                                Messaging and calls are paused until your tutor reopens the session.
+                                {sessionData?.message || 'Your chat will become available once the tutor confirms your session and your payment is completed.'}
                             </Text>
-                            <View style={styles.expiredDivider} />
-                            <Text style={styles.expiredWaiting}>
-                                <Icon name="refresh-cw" size={12} color="#6b7280" />
-                                {'  '}Waiting for tutor approval…
-                            </Text>
+                            {sessionData?.state === 'scheduled' && sessionData?.opens_at ? (
+                                <Text style={styles.opensAt}>
+                                    Opens {new Date(sessionData.opens_at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                                    {'  ·  '}in {fmtCountdown(secondsLeft)}
+                                </Text>
+                            ) : null}
+                            {sessionData?.can_pay && sessionData?.booking ? (
+                                <TouchableOpacity style={styles.payBtn} accessibilityRole="button"
+                                    onPress={() => {
+                                        const bk = sessionData.booking;
+                                        const mins = bk.start_at && bk.end_at ? Math.round((new Date(bk.end_at) - new Date(bk.start_at)) / 60000) : null;
+                                        setPayBooking({ ...bk, duration_minutes: mins, tutor: { name: tutorDisplayName } });
+                                    }}>
+                                    <Icon name="credit-card" size={15} color="#fff" />
+                                    <Text style={styles.payBtnText}>Pay now (test payment)</Text>
+                                </TouchableOpacity>
+                            ) : null}
+                            {sessionData?.state === 'ended' || sessionData?.state === 'closed' ? (
+                                <>
+                                    <View style={styles.expiredDivider} />
+                                    <Text style={styles.expiredWaiting}>
+                                        <Icon name="calendar" size={12} color="#6b7280" />
+                                        {'  '}Book another session to continue with this tutor.
+                                    </Text>
+                                </>
+                            ) : null}
                         </View>
                     </Animated.View>
+                )}
+
+                {payBooking && (
+                    <MockPayment booking={payBooking} onClose={() => { setPayBooking(null); refreshSession(); }}
+                        onPaid={() => refreshSession()} />
                 )}
 
                 {/* ── Input bar ── */}
@@ -851,7 +917,11 @@ const MessagingVideoChat = ({
                         <View style={styles.blockedInputRow}>
                             <Icon name="lock" size={15} color="#9ca3af" />
                             <Text style={styles.blockedInputText}>
-                                Session ended — awaiting tutor to reopen
+                                {sessionData?.state === 'ended' || sessionData?.state === 'closed' ? 'Conversation closed. Book another session to continue.'
+                                    : sessionData?.state === 'scheduled' ? 'Chat opens when your session starts'
+                                    : sessionData?.state === 'awaiting_payment' ? 'Complete payment to unlock chat'
+                                        : sessionData?.state === 'awaiting_confirmation' ? 'Waiting for the tutor to confirm your session'
+                                            : 'Book a session to chat with this tutor'}
                             </Text>
                         </View>
                     ) : (
@@ -957,6 +1027,10 @@ const styles = StyleSheet.create({
     noticeBody: { fontSize: 12, color: C.textMuted, marginTop: 2 },
     headerStatus: { fontSize: 12, color: C.textMuted, marginTop: 1 },
 
+    payBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#2F5BEA',
+              borderRadius: 12, paddingVertical: 12, paddingHorizontal: 18, marginTop: 14, alignSelf: 'stretch' },
+    payBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+    opensAt: { marginTop: 12, fontSize: 14, fontWeight: '700', color: '#2F5BEA', textAlign: 'center' },
     // countdown badge in header
     countdownBadge: {
         flexDirection: 'row', alignItems: 'center', gap: 4,

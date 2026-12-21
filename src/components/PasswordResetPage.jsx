@@ -108,7 +108,9 @@ export default function PasswordResetPage({ onClose }) {
                 style={styles.input}
                 placeholder="••••••••"
                 secureTextEntry
-                value={currentPassword}
+                autoCapitalize="none" autoCorrect={false} spellCheck={false}
+                autoComplete="password" textContentType="password"
+                defaultValue={currentPassword}  // uncontrolled: see AuthModals FloatingInput
                 onChangeText={setCurrentPassword}
               />
             </View>
@@ -121,7 +123,9 @@ export default function PasswordResetPage({ onClose }) {
                 style={[styles.input, { flex: 1 }]}
                 placeholder="••••••••"
                 secureTextEntry={!showPassword}
-                value={password}
+                autoCapitalize="none" autoCorrect={false} spellCheck={false}
+                autoComplete="new-password" textContentType="newPassword"
+                defaultValue={password}
                 onChangeText={setPassword}
               />
               <TouchableOpacity onPress={() => setShowPassword(v => !v)}>
@@ -138,7 +142,9 @@ export default function PasswordResetPage({ onClose }) {
                 style={styles.input}
                 placeholder="••••••••"
                 secureTextEntry={!showPassword}
-                value={confirmPassword}
+                autoCapitalize="none" autoCorrect={false} spellCheck={false}
+                autoComplete="new-password" textContentType="newPassword"
+                defaultValue={confirmPassword}
                 onChangeText={setConfirmPassword}
               />
             </View>

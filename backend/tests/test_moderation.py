@@ -210,3 +210,11 @@ def test_clean_messages_in_three_languages_delivered_and_recorded(app, people, A
         langs = [r.detected_language for r in A.M.ModerationResult.query.order_by(A.M.ModerationResult.id)]
         assert langs == ['en', 'fr', 'mfe']
         assert A.M.UserReport.query.count() == 0
+
+
+@pytest.fixture(autouse=True)
+def _booked_sessions_open_chat(chats_open):
+    """These tests are about messaging itself, so every student-tutor pair has a paid, ongoing
+    session (chat access is tested in test_chat_access.py)."""
+    yield
+

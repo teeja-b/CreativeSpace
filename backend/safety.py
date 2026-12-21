@@ -125,6 +125,7 @@ def register(app, db, M, models, notify):
         return M.ModerationResult.query.filter(
             M.ModerationResult.conversation_id == conversation_id, M.ModerationResult.sender_id == int(sender_id),
             M.ModerationResult.category.in_(('abuse', 'harassment', 'threat')),
+            M.ModerationResult.severity.in_(('medium', 'high', 'critical')),   # warnings and worse
             M.ModerationResult.created_at >= since).count()
 
     # ── moderation pipeline (called by the socket send handler) ─────────────

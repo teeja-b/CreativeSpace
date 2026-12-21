@@ -428,6 +428,14 @@ class Booking(db.Model):
     cancelled_by = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'))
     match_score = db.Column(db.Float)
     student_rated_at = db.Column(db.DateTime)   # the student rated this completed lesson (one rating per lesson)
+    # MOCK QR payment (mock_payment.py): a simulation, no real money. Chat opens when confirmed AND paid.
+    payment_status = db.Column(db.String(20), default='unpaid')      # unpaid | paid
+    payment_token = db.Column(db.String(64))                          # single-use QR token (unique index)
+    payment_token_expires_at = db.Column(db.DateTime)
+    paid_at = db.Column(db.DateTime)
+    payment_method = db.Column(db.String(30))                         # mock_qr_scan | mock_paid_button
+    payment_amount = db.Column(db.Float)
+    payment_currency = db.Column(db.String(3))
     __table_args__ = (
         db.Index('ix_booking_tutor_status', 'tutor_id', 'status'),
         db.Index('ix_booking_student_status', 'student_id', 'status'),
@@ -474,231 +482,119 @@ class AssignmentSubmission(db.Model):
 # ============================================================================
 
 class TutoringSession(db.Model):
-    """Tracks a 1-hour tutoring session between a student and tutor."""
+    """Chat reopenings by a tutor after a booked session has ended (audit trail + access window).
+    Chat access itself is decided by chat_access.py from the bookings (confirmed + paid, until
+    booking.end_at). Rows without booking_id come from the old fixed 60-minute timer and are ignored."""
     id              = db.Column(db.Integer, primary_key=True)
     student_id      = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     tutor_user_id   = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     conversation_id = db.Column(db.Integer, db.ForeignKey('conversation.id'), nullable=True)
+    booking_id      = db.Column(db.Integer, db.ForeignKey('booking.id', ondelete='SET NULL'), nullable=True, index=True)
     started_at      = db.Column(db.DateTime, default=datetime.utcnow)
     expires_at      = db.Column(db.DateTime, nullable=False)
     status          = db.Column(db.String(20), default='active')
-    # status: 'active' | 'expired' | 'reopened'
+    # status: 'reopened' for tutor reopenings ('active' / 'expired' only on legacy rows)
     reopened_at     = db.Column(db.DateTime, nullable=True)
     reopened_by     = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
-
-    SESSION_MINUTES = 60  # change to any value for testing
 
 
 # Safety, moderation, admin, booking, notification and token models (ext_models.py)
 M = ext_models.define(db)
 
 
+# ── Chat access (booking-based) ───────────────────────────────────────────────
+# The /api/sessions/* addresses and response shape are kept so both messaging screens keep working;
+# the decision now comes from the bookings (chat_access.py) instead of a fixed timer started when a
+# chat was opened. `id` in the response is the booking id.
+
+def _session_pair(caller, data_or_args):
+    """(student_id, tutor_id) for the caller and the other person named in the request, or an error."""
+    if caller is None:
+        return None, (jsonify({'error': 'User not found'}), 401)
+    if caller.user_type == 'tutor':
+        other = data_or_args.get('student_id')
+        if not other:
+            return None, (jsonify({'error': 'student_id is required'}), 400)
+        try:
+            return (int(other), caller.id), None
+        except (TypeError, ValueError):
+            return None, (jsonify({'error': 'student_id must be a number'}), 400)
+    other = data_or_args.get('tutor_user_id')
+    if not other:
+        return None, (jsonify({'error': 'tutor_user_id is required'}), 400)
+    try:
+        return (caller.id, int(other)), None
+    except (TypeError, ValueError):
+        return None, (jsonify({'error': 'tutor_user_id must be a number'}), 400)
+
+
 @app.route('/api/sessions/start', methods=['POST'])
 @jwt_required()
 def start_tutoring_session():
-    """
-    Student or tutor calls this when a conversation first opens.
-    If an active/reopened session already exists between the pair it is returned
-    unchanged; otherwise a fresh 1-hour session is created.
-
-    Body: { "tutor_user_id": <int>, "conversation_id": <int|null> }
-    """
-    try:
-        caller_id      = int(get_jwt_identity())
-        data           = request.get_json() or {}
-        tutor_user_id  = data.get('tutor_user_id')
-        conversation_id = data.get('conversation_id')
-
-        if not tutor_user_id:
-            return jsonify({'error': 'tutor_user_id is required'}), 400
-
-        # Determine canonical student / tutor ids regardless of who calls
-        caller = User.query.get(caller_id)
-        if caller.user_type == 'tutor':
-            student_id_ = data.get('student_id')
-            if not student_id_:
-                return jsonify({'error': 'student_id is required'}), 400
-            tutor_user_id_ = caller_id
-        else:
-            student_id_    = caller_id
-            tutor_user_id_ = int(tutor_user_id)
-
-        # Reuse the pair's latest session whatever its status. Once it has
-        # expired it stays expired (chat locked) until the tutor reopens it;
-        # leaving and re-entering the chat must not start a fresh timer.
-        existing = TutoringSession.query.filter(
-            TutoringSession.student_id    == student_id_,
-            TutoringSession.tutor_user_id == tutor_user_id_,
-        ).order_by(TutoringSession.started_at.desc()).first()
-
-        if existing:
-            # Clock ran out but DB status not yet updated: expire it now
-            if existing.status in ('active', 'reopened') and existing.expires_at < datetime.utcnow():
-                existing.status = 'expired'
-                db.session.commit()
-                _push_session_status(existing)
-            return jsonify(_session_dict(existing)), 200
-
-        # Create fresh session
-        now        = datetime.utcnow()
-        expires_at = now + timedelta(minutes=TutoringSession.SESSION_MINUTES)
-        session    = TutoringSession(
-            student_id      = student_id_,
-            tutor_user_id   = tutor_user_id_,
-            conversation_id = conversation_id,
-            started_at      = now,
-            expires_at      = expires_at,
-            status          = 'active'
-        )
-        db.session.add(session)
-        db.session.commit()
-
-        print(f"✅ [SESSION] Started session {session.id} — expires {expires_at}")
-        return jsonify(_session_dict(session)), 201
-
-    except Exception as e:
-        db.session.rollback()
-        print(f"❌ [SESSION START] {e}")
-        import traceback; traceback.print_exc()
-        return jsonify({'error': str(e)}), 500
+    """Called when a conversation opens. Returns the chat-access state for the pair (it no longer
+    starts a timer). Body: {tutor_user_id} (student) or {student_id} (tutor)."""
+    caller = User.query.get(int(get_jwt_identity()))
+    pair, err = _session_pair(caller, request.get_json(silent=True) or {})
+    if err:
+        return err
+    return jsonify(chat_access_service.payload(pair[0], pair[1], viewer_id=caller.id)), 200
 
 
 @app.route('/api/sessions/status', methods=['GET'])
 @jwt_required()
 def get_session_status():
-    """
-    Poll for the current session state.
-    Query params: tutor_user_id=<int>  (student calls this)
-                  student_id=<int>     (tutor calls this)
-    """
-    try:
-        caller_id = int(get_jwt_identity())
-        caller    = User.query.get(caller_id)
-
-        if caller.user_type == 'student':
-            tutor_user_id = request.args.get('tutor_user_id', type=int)
-            if not tutor_user_id:
-                return jsonify({'error': 'tutor_user_id required'}), 400
-            student_id_    = caller_id
-            tutor_user_id_ = tutor_user_id
-        else:
-            student_id = request.args.get('student_id', type=int)
-            if not student_id:
-                return jsonify({'error': 'student_id required'}), 400
-            student_id_    = student_id
-            tutor_user_id_ = caller_id
-
-        session = TutoringSession.query.filter(
-            TutoringSession.student_id    == student_id_,
-            TutoringSession.tutor_user_id == tutor_user_id_
-        ).order_by(TutoringSession.started_at.desc()).first()
-
-        if not session:
-            return jsonify({'session': None}), 200
-
-        # Auto-expire if clock ran out (a reopened session runs out too)
-        if session.status in ('active', 'reopened') and session.expires_at < datetime.utcnow():
-            session.status = 'expired'
-            db.session.commit()
-            _push_session_status(session)
-
-        # Both apps read body.session
-        return jsonify({'session': _session_dict(session)}), 200
-
-    except Exception as e:
-        print(f"❌ [SESSION STATUS] {e}")
-        return jsonify({'error': str(e)}), 500
+    """Poll the chat-access state. Query: tutor_user_id (student) or student_id (tutor)."""
+    caller = User.query.get(int(get_jwt_identity()))
+    pair, err = _session_pair(caller, request.args)
+    if err:
+        return err
+    return jsonify({'session': chat_access_service.payload(pair[0], pair[1], viewer_id=caller.id)}), 200
 
 
 @app.route('/api/sessions/<int:session_id>/reopen', methods=['POST'])
 @jwt_required()
 def reopen_tutoring_session(session_id):
-    """
-    Tutor-only. Reopen an expired session, giving the student another
-    SESSION_MINUTES of access.
-    """
-    try:
-        caller_id = int(get_jwt_identity())
-        caller    = User.query.get(caller_id)
-
-        if not caller or caller.user_type != 'tutor':
-            return jsonify({'error': 'Only tutors can reopen sessions'}), 403
-
-        session = TutoringSession.query.get(session_id)
-        if not session:
-            return jsonify({'error': 'Session not found'}), 404
-
-        if session.tutor_user_id != caller_id:
-            return jsonify({'error': 'Not authorised'}), 403
-
-        now            = datetime.utcnow()
-        session.status      = 'reopened'
-        session.reopened_at = now
-        session.reopened_by = caller_id
-        session.expires_at  = now + timedelta(minutes=TutoringSession.SESSION_MINUTES)
-        db.session.commit()
-
-        # Push live update to student
-        _push_session_status(session)
-
-        print(f"✅ [SESSION] Tutor {caller_id} reopened session {session_id}")
-        return jsonify(_session_dict(session)), 200
-
-    except Exception as e:
-        db.session.rollback()
-        print(f"❌ [SESSION REOPEN] {e}")
-        return jsonify({'error': str(e)}), 500
+    """Tutor-only: reopen the chat of an ended booking for one 30-minute follow-up (once per session).
+    session_id is the booking id from the session payload. The student is notified."""
+    caller = User.query.get(int(get_jwt_identity()))
+    if not caller or caller.user_type != 'tutor':
+        return jsonify({'error': 'Only tutors can reopen a conversation'}), 403
+    b = Booking.query.get(session_id)
+    if not b or b.tutor_id != caller.id:
+        return jsonify({'error': 'Booking not found'}), 404
+    body, msg, status = chat_access_service.reopen(caller, b.student_id)
+    if msg:
+        return jsonify({'error': msg}), status
+    return jsonify(body), 200
 
 
-# ── helpers ──────────────────────────────────────────────────────────────────
-
-def _session_dict(s):
-    """Serialise a TutoringSession to a plain dict."""
-    now    = datetime.utcnow()
-    active = s.status in ('active', 'reopened') and s.expires_at > now
-    return {
-        'id':              s.id,
-        'student_id':      s.student_id,
-        'tutor_user_id':   s.tutor_user_id,
-        'conversation_id': s.conversation_id,
-        'started_at':      s.started_at.isoformat(),
-        'expires_at':      s.expires_at.isoformat(),
-        'status':          s.status,
-        'is_active':       active,
-        'seconds_remaining': max(0, int((s.expires_at - now).total_seconds())) if active else 0,
-        'reopened_at':     s.reopened_at.isoformat() if s.reopened_at else None,
-    }
-
-
-def _push_session_status(session):
-    """Emit session_status_update via Socket.IO to both participants."""
-    payload = _session_dict(session)
-    for uid in (session.student_id, session.tutor_user_id):
-        sid = active_connections.get(uid) or active_connections.get(str(uid))
-        if sid:
-            socketio.emit('session_status_update', payload, room=sid)
-            print(f"  📡 [SESSION] Pushed status '{session.status}' to user {uid}")
+@app.route('/api/sessions/<int:session_id>/close', methods=['POST'])
+@jwt_required()
+def close_tutoring_session(session_id):
+    """Tutor-only: close the conversation after the session ended (also ends a follow-up early).
+    The student then needs to book another session to chat. The student is notified."""
+    caller = User.query.get(int(get_jwt_identity()))
+    if not caller or caller.user_type != 'tutor':
+        return jsonify({'error': 'Only tutors can close a conversation'}), 403
+    b = Booking.query.get(session_id)
+    if not b or b.tutor_id != caller.id:
+        return jsonify({'error': 'Booking not found'}), 404
+    body, msg, status = chat_access_service.close(caller, b.student_id)
+    if msg:
+        return jsonify({'error': msg}), status
+    return jsonify(body), 200
 
 
 @socketio.on('check_session_expired')
 def handle_check_session_expired(data):
-    """
-    Client-side timer fires this when it reaches zero.
-    We confirm expiry in the DB and push the update to both parties.
-    """
-    session_id = data.get('sessionId')
-    if not session_id:
+    """A client countdown reached zero: send both sides the current state (the server decides)."""
+    uid = _socket_user_id()
+    data = data or {}
+    if uid is None:
         return
-
-    session = TutoringSession.query.get(session_id)
-    if not session:
-        return
-
-    if session.status == 'active' and session.expires_at <= datetime.utcnow():
-        session.status = 'expired'
-        db.session.commit()
-        _push_session_status(session)
-        print(f"✅ [SESSION] Session {session_id} confirmed expired via socket event")
+    b = Booking.query.get(data.get('sessionId')) if str(data.get('sessionId') or '').isdigit() else None
+    if b and uid in (b.student_id, b.tutor_id):
+        chat_access_service.push(b.student_id, b.tutor_id)
 
 
 @app.route('/api/tutors/<int:tutor_id>/profile', methods=['GET'])
@@ -801,6 +697,12 @@ def handle_send_message_with_notification(data):
         if not ok:
             emit('message_blocked', {'messageId': client_msg_id, 'reason': code,
                                      'message': safety_service.user_messages.get(code, 'Message not sent.')}, room=request.sid)
+            return
+        # Booking-based access: confirmed + paid, until the session ends (or a tutor reopening)
+        ok, code, note = chat_access_service.check_send(sender_id, receiver_id)
+        if not ok:
+            emit('message_blocked', {'messageId': client_msg_id, 'reason': code, 'message': note, 'chat_locked': True},
+                 room=request.sid)
             return
 
         sender, receiver = User.query.get(sender_id), User.query.get(receiver_id)
@@ -1453,6 +1355,16 @@ def upload_message_attachment():
         
         file = request.files['file']
         conversation_id = request.form.get('conversation_id')
+        # Attachments follow the same booking-based chat access as messages
+        uid = int(get_jwt_identity())
+        conv = Conversation.query.get(int(conversation_id)) if str(conversation_id or '').isdigit() else None
+        if conv is not None:
+            if uid not in (conv.participant1_id, conv.participant2_id):
+                return jsonify({'error': 'Conversation not found'}), 404
+            partner = conv.participant2_id if conv.participant1_id == uid else conv.participant1_id
+            ok, code, note = chat_access_service.check_send(uid, partner)
+            if not ok:
+                return jsonify({'error': code, 'message': note}), 403
         
         if file.filename == '':
             return jsonify({'error': 'No file selected'}), 400
@@ -2079,12 +1991,21 @@ def get_conversation_messages_from_db(conversation_id):
 
         partner_id = conversation.participant2_id if conversation.participant1_id == uid else conversation.participant1_id
         can_message, reason = safety_service.messaging_check(uid, partner_id) if is_party else (False, 'not_participant')
+        disabled_message = safety_service.user_messages.get(reason) if reason else None
+        chat = None
+        if is_party:
+            pair = chat_access_service.pair_of(uid, partner_id)
+            if pair:
+                chat = chat_access_service.payload(pair[0], pair[1], viewer_id=uid)
+                if can_message and not chat['is_active']:
+                    can_message, reason, disabled_message = False, f"chat_{chat['state']}", chat['message']
         return jsonify({
             'messages': messages_list,
             'total': len(messages_list),
             'can_message': can_message,
             'messaging_disabled_reason': reason,
-            'messaging_disabled_message': safety_service.user_messages.get(reason) if reason else None,
+            'messaging_disabled_message': disabled_message,
+            'chat_access': chat,
         }), 200
 
     except Exception as e:
@@ -3019,6 +2940,39 @@ def _chat_runner(uid):
     return run
 
 
+def _name_tokens(text):
+    import re
+    import unicodedata
+    t = unicodedata.normalize('NFKD', text or '').encode('ascii', 'ignore').decode().lower()
+    return [x for x in re.split(r"[^a-z']+", t.replace('-', ' ')) if x]
+
+
+def _tutor_lookup(name, limit=5):
+    """Verified tutors whose name matches `name` (direct search, independent of the matching
+    algorithm). Best tier only: all words exact > all words close (typos, prefixes)."""
+    import difflib
+    q = [w for w in _name_tokens(name) if w not in ('mr', 'mrs', 'ms', 'miss', 'dr', 'sir', 'madam', 'prof')]
+    if not q:
+        return []
+    tutors, _ = _load_matchable_tutors()
+    tiers = {3: [], 2: []}
+    for t in tutors:
+        n = _name_tokens(t.user.full_name if t.user else '')
+        if not n:
+            continue
+        if all(w in n for w in q):
+            tiers[3].append(t)
+        elif all(any((x.startswith(w) and len(w) >= 3)
+                     or difflib.SequenceMatcher(None, w, x).ratio() >= (0.8 if len(w) >= 5 else 0.86) for x in n)
+                 for w in q):                       # typos ("Shrama"), shortened names ("Ravi S")
+            tiers[2].append(t)
+    best = tiers[3] or tiers[2]
+    best = sorted(best, key=lambda t: (-(t.rating or 0), t.user.full_name))[:limit]
+    found = [{'tutor_id': t.user_id, 'tutor_name': t.user.full_name, 'match_score': None,
+              'verification': {'status': 'verified'}, 'why': ['You asked for this tutor by name']} for t in best]
+    return _enrich_matches(found, best)
+
+
 def _chat_turn(uid, conv, text):
     req = ai_prompt_matcher.clean_requirements(_safe_json(conv.requirements, {}))
     state = _safe_json(conv.state, {})
@@ -3029,7 +2983,15 @@ def _chat_turn(uid, conv, text):
     def explain(message, profile, matches):
         return ai_prompt_matcher.explain_matches(message, profile, matches, use_ai=True)
 
-    out = chat_matcher.process_turn(text, req, state, interpret=interpret, run_match=_chat_runner(uid), explain=explain)
+    def answer(question):
+        try:
+            return ai_prompt_matcher.short_answer(question)
+        except Exception as e:
+            print(f'[AI CHAT] short answer unavailable ({type(e).__name__})')
+            return None
+
+    out = chat_matcher.process_turn(text, req, state, interpret=interpret, run_match=_chat_runner(uid), explain=explain,
+                                    answer=answer, lookup=_tutor_lookup)
     return out
 
 
@@ -6234,6 +6196,7 @@ def _ensure_ext_tables():
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_booking_tutor_active_start ON booking (tutor_id, start_at) "
             "WHERE status IN ('pending', 'confirmed')",
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_booking_reference ON booking (reference)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_booking_payment_token ON booking (payment_token)",
             "CREATE INDEX IF NOT EXISTS ix_booking_tutor_status ON booking (tutor_id, status)",
             "CREATE INDEX IF NOT EXISTS ix_booking_student_status ON booking (student_id, status)",
             "CREATE INDEX IF NOT EXISTS ix_booking_start_at ON booking (start_at)",
@@ -6319,6 +6282,11 @@ safety_service = _safety.register(app, db, M, _core_models, notify)
 import hybrid_matching as _hybrid_matching  # noqa: E402
 hybrid_ranker = _hybrid_matching.register(app, db, M, _core_models, socketio=socketio)
 booking_service = _booking.register(app, db, M, _core_models, notify, safety=safety_service, socketio=socketio)
+import chat_access as _chat_access  # noqa: E402
+import mock_payment as _mock_payment  # noqa: E402
+chat_access_service = _chat_access.register(app, db, {**_core_models, 'TutoringSession': TutoringSession},
+                                            socketio=socketio, active_connections=active_connections, notify=notify)
+_mock_payment.register(app, db, _core_models, notify, chat_access=chat_access_service)
 _api_docs.register(app)
 security.init_app(app, db, M, User)
 security.apply_route_limits(app)    # after every route exists

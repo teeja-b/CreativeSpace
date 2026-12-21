@@ -154,6 +154,11 @@ export default function BookingFlow({ match, onClose, onBooked, onMessage }) {
                                 </View>
                             </>
                         ) : null}
+                        {mode === 'in_person' ? (
+                            <Text style={st.inPersonNote}>
+                                In person{info.location ? ` in ${info.location}` : ''}. Agree the exact place with your tutor in chat once the session starts.
+                            </Text>
+                        ) : null}
 
                         <Label>Date</Label>
                         {slotsLoading ? <ActivityIndicator color={colors.primary} /> : days.length === 0 ? (
@@ -228,6 +233,7 @@ const Row = ({ k, v }) => (
 );
 
 const st = StyleSheet.create({
+    inPersonNote: { fontSize: 13, color: colors.textMuted, marginTop: 6, lineHeight: 18 },
     screen: { flex: 1, backgroundColor: colors.bg, paddingTop: Platform.OS === 'android' ? 24 : 0 },
     head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, backgroundColor: colors.surface,
         borderBottomWidth: 1, borderBottomColor: colors.border },
