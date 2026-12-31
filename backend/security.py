@@ -6,6 +6,7 @@ Wired in from app.py with ``security.init_app(app, db, M, User)`` *after* the mo
 exist and *after* all routes are registered (``security.apply_route_limits``).
 """
 import hashlib
+import json
 import logging
 import os
 import secrets
@@ -55,6 +56,25 @@ def cors_origins():
 
 # ── JWT configuration ────────────────────────────────────────────────────────
 
+def mask_email(email):
+    """'jo***@example.com' for logs: enough to trace a support case, not a full address."""
+    if not isinstance(email, str) or '@' not in email:
+        return '(none)'
+    local, _, domain = email.partition('@')
+    return f"{local[:2]}***@{domain}"
+
+
+def strong_or_random(value, name):
+    """A missing or published placeholder secret would let anyone forge tokens. Outside
+    production, replace it with a random one for this process (sessions and links then end
+    when the server restarts) instead of running with a value anyone can read in the code."""
+    if value and value not in WEAK_SECRETS:
+        return value
+    import secrets
+    print(f'[SECURITY] WARNING: {name} is not set; using a random value until restart. Set it in .env.')
+    return secrets.token_urlsafe(48)
+
+
 def configure_jwt(app):
     secret = os.getenv('JWT_SECRET_KEY') or app.config.get('JWT_SECRET_KEY') or ''
     if secret in WEAK_SECRETS or len(secret) < 32:
@@ -64,6 +84,7 @@ def configure_jwt(app):
             raise RuntimeError(msg)
         log.warning(msg)
         print(f'[SECURITY] WARNING: {msg}')
+        secret = strong_or_random(secret, 'JWT_SECRET_KEY')
     app.config['JWT_SECRET_KEY'] = secret or app.config.get('JWT_SECRET_KEY')
     app.config['JWT_ALGORITHM'] = 'HS256'
     app.config['JWT_DECODE_ALGORITHMS'] = ['HS256']   # never 'none', never caller-chosen
@@ -306,6 +327,39 @@ def _apply_headers(resp):
     return resp
 
 
+# ── internal error text ──────────────────────────────────────────────────────
+
+_INTERNAL_MARKERS = ('Traceback', 'psycopg', 'sqlalchemy', 'SQLAlchemy', '[SQL:', '[parameters:',
+                     'Background on this error', 'OperationalError', 'IntegrityError',
+                     'ProgrammingError', 'DataError', 'File "')
+
+
+def _looks_internal(value):
+    return isinstance(value, str) and ('\n' in value or any(m in value for m in _INTERNAL_MARKERS))
+
+
+def _hide_internal_errors(resp):
+    """Some older handlers return str(exception) in 500 responses. Database exceptions can
+    contain SQL, table names and the values being written (e.g. emails). Keep the response
+    shape and status, but replace such text with a generic message; the server log keeps it."""
+    if resp.status_code < 500 or not resp.is_json:
+        return resp
+    try:
+        body = resp.get_json(silent=True)
+    except Exception:
+        return resp
+    if not isinstance(body, dict):
+        return resp
+    changed = False
+    for key in ('error', 'details', 'message'):
+        if _looks_internal(body.get(key)):
+            body[key] = 'Internal server error'
+            changed = True
+    if changed:
+        resp.set_data(json.dumps(body))
+    return resp
+
+
 # ── suspended accounts ───────────────────────────────────────────────────────
 
 _SANCTION_EXEMPT = ('/api/auth/logout', '/api/auth/login', '/api/login', '/api/health', '/api/docs')
@@ -418,6 +472,7 @@ def init_app(app, db, M, User):
         print('[SECURITY] Flask-Limiter not installed — HTTP rate limiting is OFF')
 
     app.before_request(_enforce_suspension)
+    app.after_request(_hide_internal_errors)
     app.after_request(_apply_headers)
     return _state.get('limiter')
 

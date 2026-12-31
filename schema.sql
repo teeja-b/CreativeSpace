@@ -53,17 +53,6 @@ CREATE TABLE public.account_sanction (
     revoked_by integer,
     created_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN id SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN user_id SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN sanction_type SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN reason SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN report_id SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN created_by SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN starts_at SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN ends_at SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN revoked_at SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN revoked_by SET (pg_attver=12314930232);
-ALTER TABLE ONLY public.account_sanction ALTER COLUMN created_at SET (pg_attver=12314930232);
 
 
 --
@@ -100,14 +89,6 @@ CREATE TABLE public.admin_audit_log (
     details text,
     created_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.admin_audit_log ALTER COLUMN id SET (pg_attver=12314875024);
-ALTER TABLE ONLY public.admin_audit_log ALTER COLUMN admin_id SET (pg_attver=12314875024);
-ALTER TABLE ONLY public.admin_audit_log ALTER COLUMN action SET (pg_attver=12314875024);
-ALTER TABLE ONLY public.admin_audit_log ALTER COLUMN target_user_id SET (pg_attver=12314875024);
-ALTER TABLE ONLY public.admin_audit_log ALTER COLUMN report_id SET (pg_attver=12314875024);
-ALTER TABLE ONLY public.admin_audit_log ALTER COLUMN reason SET (pg_attver=12314875024);
-ALTER TABLE ONLY public.admin_audit_log ALTER COLUMN details SET (pg_attver=12314875024);
-ALTER TABLE ONLY public.admin_audit_log ALTER COLUMN created_at SET (pg_attver=12314875024);
 
 
 --
@@ -154,15 +135,6 @@ CREATE TABLE public.app_notification (
     read_at timestamp without time zone,
     created_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.app_notification ALTER COLUMN id SET (pg_attver=12315120296);
-ALTER TABLE ONLY public.app_notification ALTER COLUMN user_id SET (pg_attver=12315120296);
-ALTER TABLE ONLY public.app_notification ALTER COLUMN kind SET (pg_attver=12315120296);
-ALTER TABLE ONLY public.app_notification ALTER COLUMN title SET (pg_attver=12315120296);
-ALTER TABLE ONLY public.app_notification ALTER COLUMN body SET (pg_attver=12315120296);
-ALTER TABLE ONLY public.app_notification ALTER COLUMN data SET (pg_attver=12315120296);
-ALTER TABLE ONLY public.app_notification ALTER COLUMN dedupe_key SET (pg_attver=12315120296);
-ALTER TABLE ONLY public.app_notification ALTER COLUMN read_at SET (pg_attver=12315120296);
-ALTER TABLE ONLY public.app_notification ALTER COLUMN created_at SET (pg_attver=12315120296);
 
 
 --
@@ -297,27 +269,6 @@ CREATE TABLE public.booking (
     payment_amount double precision,
     payment_currency character varying(3)
 );
-ALTER TABLE ONLY public.booking ALTER COLUMN reference SET (pg_attver=12314557504);
-ALTER TABLE ONLY public.booking ALTER COLUMN tutor_profile_id SET (pg_attver=12314562072);
-ALTER TABLE ONLY public.booking ALTER COLUMN topic SET (pg_attver=12314562824);
-ALTER TABLE ONLY public.booking ALTER COLUMN start_at SET (pg_attver=12314563568);
-ALTER TABLE ONLY public.booking ALTER COLUMN end_at SET (pg_attver=12314564312);
-ALTER TABLE ONLY public.booking ALTER COLUMN timezone SET (pg_attver=12314567176);
-ALTER TABLE ONLY public.booking ALTER COLUMN mode SET (pg_attver=12314567920);
-ALTER TABLE ONLY public.booking ALTER COLUMN requirements SET (pg_attver=12314568720);
-ALTER TABLE ONLY public.booking ALTER COLUMN status_reason SET (pg_attver=12314569472);
-ALTER TABLE ONLY public.booking ALTER COLUMN created_at SET (pg_attver=12314570224);
-ALTER TABLE ONLY public.booking ALTER COLUMN updated_at SET (pg_attver=12314570968);
-ALTER TABLE ONLY public.booking ALTER COLUMN cancelled_by SET (pg_attver=12314572384);
-ALTER TABLE ONLY public.booking ALTER COLUMN match_score SET (pg_attver=12314573136);
-ALTER TABLE ONLY public.booking ALTER COLUMN student_rated_at SET (pg_attver=13220446352);
-ALTER TABLE ONLY public.booking ALTER COLUMN payment_status SET (pg_attver=13455331848);
-ALTER TABLE ONLY public.booking ALTER COLUMN payment_token SET (pg_attver=13455347192);
-ALTER TABLE ONLY public.booking ALTER COLUMN payment_token_expires_at SET (pg_attver=13455347944);
-ALTER TABLE ONLY public.booking ALTER COLUMN paid_at SET (pg_attver=13455348704);
-ALTER TABLE ONLY public.booking ALTER COLUMN payment_method SET (pg_attver=13455349448);
-ALTER TABLE ONLY public.booking ALTER COLUMN payment_amount SET (pg_attver=13455350200);
-ALTER TABLE ONLY public.booking ALTER COLUMN payment_currency SET (pg_attver=13455350952);
 
 
 --
@@ -659,7 +610,6 @@ CREATE TABLE public.message (
     file_name character varying(255),
     moderation_status character varying(20) DEFAULT 'delivered'::character varying
 );
-ALTER TABLE ONLY public.message ALTER COLUMN moderation_status SET (pg_attver=12314544016);
 
 
 --
@@ -702,20 +652,6 @@ CREATE TABLE public.moderation_result (
     needs_human_review boolean NOT NULL,
     created_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN id SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN message_id SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN conversation_id SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN sender_id SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN detected_language SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN language_segments SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN category SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN severity SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN confidence SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN decision SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN explanation SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN engine SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN needs_human_review SET (pg_attver=12314674040);
-ALTER TABLE ONLY public.moderation_result ALTER COLUMN created_at SET (pg_attver=12314674040);
 
 
 --
@@ -790,18 +726,6 @@ CREATE TABLE public.recommendation_feedback (
     created_at timestamp without time zone NOT NULL,
     CONSTRAINT ck_rec_feedback_satisfaction CHECK (((satisfaction IS NULL) OR ((satisfaction >= 1) AND (satisfaction <= 5))))
 );
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN id SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN recommendation_log_id SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN student_user_id SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN tutor_user_id SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN suitable SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN approach_matched SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN lesson_completed SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN satisfaction SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN would_book_again SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN training_consent SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN training_text SET (pg_attver=13220622624);
-ALTER TABLE ONLY public.recommendation_feedback ALTER COLUMN created_at SET (pg_attver=13220622624);
 
 
 --
@@ -840,16 +764,6 @@ CREATE TABLE public.recommendation_log (
     student_text text,
     created_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN id SET (pg_attver=13220577448);
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN student_user_id SET (pg_attver=13220577448);
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN mode SET (pg_attver=13220577448);
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN algorithm SET (pg_attver=13220577448);
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN semantic_status SET (pg_attver=13220577448);
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN model SET (pg_attver=13220577448);
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN semantic_weight SET (pg_attver=13220577448);
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN results SET (pg_attver=13220577448);
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN student_text SET (pg_attver=13220577448);
-ALTER TABLE ONLY public.recommendation_log ALTER COLUMN created_at SET (pg_attver=13220577448);
 
 
 --
@@ -887,15 +801,6 @@ CREATE TABLE public.refresh_token (
     replaced_by_jti character varying(64),
     created_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.refresh_token ALTER COLUMN id SET (pg_attver=12314984696);
-ALTER TABLE ONLY public.refresh_token ALTER COLUMN user_id SET (pg_attver=12314984696);
-ALTER TABLE ONLY public.refresh_token ALTER COLUMN jti SET (pg_attver=12314984696);
-ALTER TABLE ONLY public.refresh_token ALTER COLUMN token_hash SET (pg_attver=12314984696);
-ALTER TABLE ONLY public.refresh_token ALTER COLUMN family_id SET (pg_attver=12314984696);
-ALTER TABLE ONLY public.refresh_token ALTER COLUMN expires_at SET (pg_attver=12314984696);
-ALTER TABLE ONLY public.refresh_token ALTER COLUMN revoked_at SET (pg_attver=12314984696);
-ALTER TABLE ONLY public.refresh_token ALTER COLUMN replaced_by_jti SET (pg_attver=12314984696);
-ALTER TABLE ONLY public.refresh_token ALTER COLUMN created_at SET (pg_attver=12314984696);
 
 
 --
@@ -931,13 +836,6 @@ CREATE TABLE public.report_status_history (
     reason text,
     created_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.report_status_history ALTER COLUMN id SET (pg_attver=12314826696);
-ALTER TABLE ONLY public.report_status_history ALTER COLUMN report_id SET (pg_attver=12314826696);
-ALTER TABLE ONLY public.report_status_history ALTER COLUMN old_status SET (pg_attver=12314826696);
-ALTER TABLE ONLY public.report_status_history ALTER COLUMN new_status SET (pg_attver=12314826696);
-ALTER TABLE ONLY public.report_status_history ALTER COLUMN changed_by SET (pg_attver=12314826696);
-ALTER TABLE ONLY public.report_status_history ALTER COLUMN reason SET (pg_attver=12314826696);
-ALTER TABLE ONLY public.report_status_history ALTER COLUMN created_at SET (pg_attver=12314826696);
 
 
 --
@@ -970,10 +868,6 @@ CREATE TABLE public.revoked_access_token (
     expires_at timestamp without time zone NOT NULL,
     created_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.revoked_access_token ALTER COLUMN id SET (pg_attver=12315023368);
-ALTER TABLE ONLY public.revoked_access_token ALTER COLUMN jti SET (pg_attver=12315023368);
-ALTER TABLE ONLY public.revoked_access_token ALTER COLUMN expires_at SET (pg_attver=12315023368);
-ALTER TABLE ONLY public.revoked_access_token ALTER COLUMN created_at SET (pg_attver=12315023368);
 
 
 --
@@ -1063,14 +957,6 @@ CREATE TABLE public.tutor_availability_rule (
     CONSTRAINT ck_avail_rule_times CHECK ((start_time < end_time)),
     CONSTRAINT ck_avail_rule_weekday CHECK (((weekday IS NULL) OR ((weekday >= 0) AND (weekday <= 6))))
 );
-ALTER TABLE ONLY public.tutor_availability_rule ALTER COLUMN id SET (pg_attver=12315048504);
-ALTER TABLE ONLY public.tutor_availability_rule ALTER COLUMN tutor_user_id SET (pg_attver=12315048504);
-ALTER TABLE ONLY public.tutor_availability_rule ALTER COLUMN weekday SET (pg_attver=12315048504);
-ALTER TABLE ONLY public.tutor_availability_rule ALTER COLUMN specific_date SET (pg_attver=12315048504);
-ALTER TABLE ONLY public.tutor_availability_rule ALTER COLUMN start_time SET (pg_attver=12315048504);
-ALTER TABLE ONLY public.tutor_availability_rule ALTER COLUMN end_time SET (pg_attver=12315048504);
-ALTER TABLE ONLY public.tutor_availability_rule ALTER COLUMN timezone SET (pg_attver=12315048504);
-ALTER TABLE ONLY public.tutor_availability_rule ALTER COLUMN created_at SET (pg_attver=12315048504);
 
 
 --
@@ -1106,13 +992,6 @@ CREATE TABLE public.tutor_embedding (
     vector text NOT NULL,
     updated_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.tutor_embedding ALTER COLUMN id SET (pg_attver=13220497240);
-ALTER TABLE ONLY public.tutor_embedding ALTER COLUMN tutor_profile_id SET (pg_attver=13220497240);
-ALTER TABLE ONLY public.tutor_embedding ALTER COLUMN model SET (pg_attver=13220497240);
-ALTER TABLE ONLY public.tutor_embedding ALTER COLUMN text_hash SET (pg_attver=13220497240);
-ALTER TABLE ONLY public.tutor_embedding ALTER COLUMN dims SET (pg_attver=13220497240);
-ALTER TABLE ONLY public.tutor_embedding ALTER COLUMN vector SET (pg_attver=13220497240);
-ALTER TABLE ONLY public.tutor_embedding ALTER COLUMN updated_at SET (pg_attver=13220497240);
 
 
 --
@@ -1200,11 +1079,6 @@ CREATE TABLE public.tutor_unavailable_date (
     reason character varying(200),
     created_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.tutor_unavailable_date ALTER COLUMN id SET (pg_attver=12315089504);
-ALTER TABLE ONLY public.tutor_unavailable_date ALTER COLUMN tutor_user_id SET (pg_attver=12315089504);
-ALTER TABLE ONLY public.tutor_unavailable_date ALTER COLUMN date SET (pg_attver=12315089504);
-ALTER TABLE ONLY public.tutor_unavailable_date ALTER COLUMN reason SET (pg_attver=12315089504);
-ALTER TABLE ONLY public.tutor_unavailable_date ALTER COLUMN created_at SET (pg_attver=12315089504);
 
 
 --
@@ -1243,7 +1117,6 @@ CREATE TABLE public.tutoring_session (
     reopened_by integer,
     booking_id integer
 );
-ALTER TABLE ONLY public.tutoring_session ALTER COLUMN booking_id SET (pg_attver=13455368608);
 
 
 --
@@ -1307,10 +1180,6 @@ CREATE TABLE public.user_block (
     created_at timestamp without time zone NOT NULL,
     CONSTRAINT ck_user_block_not_self CHECK ((blocker_id <> blocked_id))
 );
-ALTER TABLE ONLY public.user_block ALTER COLUMN id SET (pg_attver=12314623992);
-ALTER TABLE ONLY public.user_block ALTER COLUMN blocker_id SET (pg_attver=12314623992);
-ALTER TABLE ONLY public.user_block ALTER COLUMN blocked_id SET (pg_attver=12314623992);
-ALTER TABLE ONLY public.user_block ALTER COLUMN created_at SET (pg_attver=12314623992);
 
 
 --
@@ -1376,23 +1245,6 @@ CREATE TABLE public.user_report (
     created_at timestamp without time zone NOT NULL,
     updated_at timestamp without time zone NOT NULL
 );
-ALTER TABLE ONLY public.user_report ALTER COLUMN id SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN reference SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN source SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN reporter_id SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN reported_user_id SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN conversation_id SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN message_id SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN category SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN description SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN severity SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN severity_rank SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN is_child_safety SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN status SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN status_reason SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN moderation_result_id SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN created_at SET (pg_attver=12314738624);
-ALTER TABLE ONLY public.user_report ALTER COLUMN updated_at SET (pg_attver=12314738624);
 
 
 --
@@ -3469,4 +3321,3 @@ GRANT ALL ON SEQUENCE public.user_report_id_seq TO service_role;
 --
 
 \unrestrict HScZrqLFuXkhF4zk5TAxkekpcYNMv3QFtgIAZ5pAEAGYXsc6WoyGQvG6b3NUgaU
-

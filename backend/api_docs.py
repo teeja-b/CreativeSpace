@@ -80,8 +80,18 @@ def build_spec():
         # ── auth
         '/api/auth/register': {'post': op('Authentication', 'Register a student or tutor', public=True,
             body=obj({'email': S, 'password': {'type': 'string', 'minLength': 8}, 'name': S,
-                      'role': {'type': 'string', 'enum': ['student', 'tutor']}}, ['email', 'password', 'name']),
-            responses={'201': _resp('Created'), '400': ERR})},
+                      'role': {'type': 'string', 'enum': ['student', 'tutor']},
+                      'age_confirmed': {'type': 'boolean', 'description': 'Must be true: the user confirms they are 18 or over'},
+                      'privacy_notice_version': {'type': 'string', 'description': 'Version of the Privacy Notice the user accepted '
+                                                 '(from GET /api/legal/privacy-notice)'}},
+                     ['email', 'password', 'name', 'age_confirmed', 'privacy_notice_version']),
+            responses={'201': _resp('Created'), '400': ERR, '409': ERR})},
+        '/api/legal/privacy-notice': {'get': op('Authentication', 'Current Privacy Notice (version and sections)', public=True)},
+        '/api/consent/me': {
+            'get': op('Authentication', "The user's recorded consents and whether the notice changed since"),
+            'post': op('Authentication', 'Accept the current Privacy Notice and confirm 18+',
+                       body=obj({'privacy_notice_version': S, 'age_confirmed': B}, ['privacy_notice_version', 'age_confirmed']),
+                       responses={'200': _resp('OK'), '400': ERR, '409': ERR})},
         '/api/auth/login': {'post': op('Authentication', 'Log in and receive an access + refresh token', public=True,
             body=obj({'email': S, 'password': S}, ['email', 'password']),
             responses={'200': _resp('Tokens', _schema_ref('LoginResponse')), '401': ERR, '403': ERR})},

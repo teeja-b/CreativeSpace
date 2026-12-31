@@ -8,6 +8,7 @@ import os
 from dotenv import load_dotenv
 load_dotenv(override=True)
 from werkzeug.utils import secure_filename
+from werkzeug.security import safe_join
 import json
 from functools import wraps
 import jwt
@@ -121,6 +122,11 @@ app.config['SECRET_KEY'] = os.environ.get(
     'SECRET_KEY',
     'dev-secret-key-change-in-production'
 )
+# SECRET_KEY signs email-verification and password-reset links: a placeholder would let anyone
+# forge them. Refuse it in production; elsewhere use a random value for this process.
+if app.config['SECRET_KEY'] in security.WEAK_SECRETS and security.is_production():
+    raise RuntimeError('SECRET_KEY must be set to a long random value in production.')
+app.config['SECRET_KEY'] = security.strong_or_random(app.config['SECRET_KEY'], 'SECRET_KEY')
 if app.config['SQLALCHEMY_DATABASE_URI'].startswith('postgres://'):
     app.config['SQLALCHEMY_DATABASE_URI'] = app.config['SQLALCHEMY_DATABASE_URI'].replace('postgres://', 'postgresql://', 1)
 mail = Mail(app)
@@ -1143,8 +1149,7 @@ def register_with_verification():
         
         print(f"\n{'='*70}")
         print(f"[REGISTER] Registration attempt")
-        print(f"[REGISTER] Email: {data.get('email')}")
-        print(f"[REGISTER] Name: {data.get('name')}")
+        print(f"[REGISTER] Email: {security.mask_email(data.get('email') if data else None)}")
         print(f"[REGISTER] Role: {data.get('role')}")
         print(f"{'='*70}")
         
@@ -1152,11 +1157,17 @@ def register_with_verification():
         if not data.get('email') or not data.get('password') or not data.get('name'):
             print("[REGISTER] Missing required fields")
             return jsonify({'error': 'Missing required fields'}), 400
+
+        # 18+ declaration and agreement to the current Privacy Notice (consent.py)
+        import consent as _consent_mod
+        problem = _consent_mod.registration_problem(data)
+        if problem:
+            return jsonify(problem[1]), problem[0]
         
         # Check if user exists
         existing_user = User.query.filter_by(email=data['email']).first()
         if existing_user:
-            print(f"[REGISTER] User already exists: {data['email']}")
+            print("[REGISTER] User already exists")
             return jsonify({'error': 'User already exists'}), 400
         
         # Validate password strength
@@ -1182,6 +1193,8 @@ def register_with_verification():
         db.session.flush()  # Get the user ID before committing
         
         print(f"[REGISTER] User created with ID: {new_user.id}")
+        import consent as _consent_mod
+        _consent_mod.record_agreement(db, M, new_user.id, 'register')   # committed with the user
         
         # Create profile based on user type
         if new_user.user_type == 'tutor':
@@ -1235,7 +1248,7 @@ def register_with_verification():
         import traceback
         print(traceback.format_exc())
         print(f"{'='*70}\n")
-        return jsonify({'error': 'Registration failed', 'details': str(e)}), 500
+        return jsonify({'error': 'Registration failed', 'details': 'Please try again later.'}), 500
     
     
 def generate_verification_token(email):
@@ -1327,13 +1340,13 @@ def resend_verification():
 def serve_uploaded_file(filename):
     """Serve uploaded files directly"""
     try:
-        # Construct the full path
+        # Construct the full path; safe_join refuses names that escape the uploads folder
         upload_folder = app.config['UPLOAD_FOLDER']
-        file_path = os.path.join(upload_folder, filename)
+        file_path = safe_join(os.path.abspath(upload_folder), filename)
         
         # Check if file exists
-        if not os.path.exists(file_path):
-            print(f"❌ File not found: {file_path}")
+        if not file_path or not os.path.isfile(file_path):
+            print("❌ File not found")
             return jsonify({'error': 'File not found'}), 404
         
         # Serve the file
@@ -1411,7 +1424,7 @@ def upload_message_attachment():
         print(f"[UPLOAD ERROR] ❌ {str(e)}")
         import traceback
         traceback.print_exc()
-        return jsonify({'error': 'Upload failed', 'details': str(e)}), 500
+        return jsonify({'error': 'Upload failed', 'details': 'The file could not be uploaded.'}), 500
 
 # Update the serve_attachment endpoint (replace existing one)
 @app.route('/api/attachments/<filename>', methods=['GET'])
@@ -1419,9 +1432,9 @@ def serve_attachment(filename):
     """Serve uploaded attachment (alternative endpoint)"""
     try:
         attachments_dir = os.path.join(app.config['UPLOAD_FOLDER'], 'attachments')
-        file_path = os.path.join(attachments_dir, filename)
+        file_path = safe_join(os.path.abspath(attachments_dir), filename)
         
-        if not os.path.exists(file_path):
+        if not file_path or not os.path.isfile(file_path):
             return jsonify({'error': 'File not found'}), 404
             
         return send_file(file_path)
@@ -1442,7 +1455,7 @@ def login():
         
         print(f"\n{'='*70}")
         print(f"[LOGIN] Login attempt")
-        print(f"[LOGIN] Email: {data.get('email')}")
+        print(f"[LOGIN] Email: {security.mask_email(data.get('email') if data else None)}")
         print(f"{'='*70}")
         
         # Validate input
@@ -1663,6 +1676,14 @@ def reset_password():
         
         if not user:
             return jsonify({'error': 'User not found'}), 404
+
+        # Only the latest link issued by forgot-password works, and only once: an email
+        # verification link (same signer) or an already-used reset link is refused.
+        import hmac
+        if (not user.reset_password_token
+                or not hmac.compare_digest(str(user.reset_password_token), str(token))
+                or (user.reset_password_expires and user.reset_password_expires < datetime.utcnow())):
+            return jsonify({'error': 'Invalid or expired reset link'}), 400
         
         # Update password
         user.password_hash = bcrypt.generate_password_hash(new_password).decode('utf-8')
@@ -2281,6 +2302,7 @@ def save_model_if_needed():
 # ============================================================================
 
 @app.route('/api/agora/token', methods=['POST'])
+@jwt_required()   # call tokens only for signed-in users (the app's fetch wrapper adds the JWT)
 def generate_agora_token():
     """
     Generate a short-lived Agora RTC token for a caller/callee.
@@ -6073,7 +6095,7 @@ def _ensure_ext_tables():
         for model in (M.UserBlock, M.ModerationResult, M.UserReport, M.ReportStatusHistory, M.AdminAuditLog,
                       M.AccountSanction, M.RefreshToken, M.RevokedAccessToken, M.TutorAvailabilityRule,
                       M.TutorUnavailableDate, M.AppNotification, M.TutorEmbedding, M.RecommendationLog,
-                      M.RecommendationFeedback):
+                      M.RecommendationFeedback, M.ConsentRecord):
             model.__table__.create(bind=db.engine, checkfirst=True)
         for stmt in (
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_booking_tutor_active_start ON booking (tutor_id, start_at) "
@@ -6178,6 +6200,9 @@ _course_order.register(app, db, {'Course': Course, 'CourseSection': CourseSectio
 _course_media = type('CourseMedia', (), _course_media_mod.register(
     app, db, {'Course': Course, 'CourseMaterial': CourseMaterial, 'Enrollment': Enrollment, 'User': User},
     cloudinary, _is_admin))
+# Privacy notice, 18+ declaration and consent records (consent.py)
+import consent as _consent  # noqa: E402
+_consent.register(app, db, M)
 _api_docs.register(app)
 security.init_app(app, db, M, User)
 security.apply_route_limits(app)    # after every route exists

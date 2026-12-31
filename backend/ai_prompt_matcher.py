@@ -131,6 +131,16 @@ def _extract_json(text):
     return json.loads(m.group(0))
 
 
+def _json_mode_refused(resp):
+    """True when the provider refused the request because of response_format (JSON mode)."""
+    if resp.status_code not in (400, 422):
+        return False
+    text = (resp.text or '').lower()
+    return 'json_validate_failed' in text or any(
+        k in text for k in ('response_format', 'response format', 'json mode', 'json_object',
+                            'structured output', 'json schema', 'not supported'))
+
+
 def _call_once(system, user_content, max_tokens, timeout=None):
     if _provider() == 'openai_compat':
         # Reasoning models (e.g. gpt-oss) spend part of max_tokens on hidden reasoning. With a small
@@ -150,17 +160,23 @@ def _call_once(system, user_content, max_tokens, timeout=None):
         url = os.environ['AI_BASE_URL'].rstrip('/') + '/chat/completions'
         headers = {'Authorization': f"Bearer {os.environ['AI_API_KEY']}"}
         resp = requests.post(url, headers=headers, json=body, timeout=timeout or _timeout())
-        if resp.status_code == 400 and 'json_validate_failed' in resp.text:
-            # Strict JSON mode rejected the output. Retry once without it; _extract_json below still
-            # requires a valid JSON object, so nothing unvalidated gets through.
-            print('[AI MATCH] JSON mode rejected the reply; retrying without response_format')
+        if _json_mode_refused(resp):
+            # Strict JSON mode rejected the output (Groq), or the provider does not offer JSON mode at
+            # all (e.g. Ollama Cloud, some Gemma endpoints). Retry once without it; _extract_json below
+            # still requires a valid JSON object, so nothing unvalidated gets through.
+            print(f'[AI MATCH] JSON mode refused (HTTP {resp.status_code}); retrying without response_format')
             body.pop('response_format', None)
             body['messages'][0] = {'role': 'system', 'content': system + '\nReply with ONLY the JSON object, no other text.'}
             resp = requests.post(url, headers=headers, json=body, timeout=timeout or _timeout())
         if not resp.ok:
             print(f'[AI MATCH] provider returned HTTP {resp.status_code}: {resp.text[:400]}')
         resp.raise_for_status()
-        return _extract_json(resp.json()['choices'][0]['message']['content'])
+        message = (resp.json().get('choices') or [{}])[0].get('message') or {}
+        content = message.get('content') or ''
+        if not content.strip():
+            print('[AI MATCH] provider returned an empty reply (a "thinking" model may have used all its '
+                  'tokens; try a higher AI_MAX_TOKENS)')
+        return _extract_json(content)
     base = (os.getenv('OLLAMA_URL') or 'http://localhost:11434').rstrip('/')
     resp = requests.post(
         f'{base}/api/chat',
@@ -174,9 +190,34 @@ def _call_once(system, user_content, max_tokens, timeout=None):
     return _extract_json((resp.json().get('message') or {}).get('content', ''))
 
 
+_EMAIL_RX = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
+_PHONE_RX = re.compile(r'(?<![\w])\+?\d[\d\s().-]{5,}\d(?![\w])')
+
+
+def redact_contact_details(text):
+    """Email addresses and phone numbers are never needed by the model: replace them with
+    placeholders before text leaves the server. The placeholder keeps the meaning (e.g. for
+    moderation: a phone number was shared). Numbers with fewer than 7 digits (prices,
+    years, grades) are left alone."""
+    if not isinstance(text, str) or not text:
+        return text
+    text = _EMAIL_RX.sub('[email]', text)
+
+    def phone(m):
+        raw = m.group(0)
+        if len(re.sub(r'\D', '', raw)) < 7:
+            return raw
+        parts = [p for p in re.split(r'\s*-\s*', raw) if p]
+        if len(parts) == 2 and all(len(re.sub(r'\D', '', p)) <= 5 for p in parts):
+            return raw                      # a range such as "1500-2000", not a phone number
+        return '[phone number]'
+    return _PHONE_RX.sub(phone, text)
+
+
 def _call_llm(system, user_content, max_tokens=800, timeout=None, retries=None):
     """JSON-mode model call with timeout and bounded retries. Raises on final failure.
     timeout / retries override AI_MATCH_TIMEOUT / AI_MATCH_RETRIES (chat moderation uses a short one)."""
+    user_content = redact_contact_details(user_content)
     last = None
     tries = _retries() if retries is None else max(0, int(retries))
     for attempt in range(tries + 1):

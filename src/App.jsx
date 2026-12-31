@@ -78,6 +78,7 @@ import AdminReportsDashboard from './components/AdminReportsDashboard';
 import BlockedUsers from './components/BlockedUsers';
 import BookingFlow from './components/BookingFlow';
 import MyBookings from './components/MyBookings';
+import { ConsentPrompt, PrivacyNoticeModal } from './components/PrivacyNotice';
 import TutorAvailability from './components/TutorAvailability';
 import { api, getFreshAccessToken, installAuthFetch, onSessionExpired, serverLogout } from './utils/auth';
 
@@ -129,6 +130,8 @@ const EduConnectApp = () => {
     const [showTutorProfile, setShowTutorProfile] = useState(false);
     const [showCourseManager, setShowCourseManager] = useState(false);
     const [showPasswordReset, setShowPasswordReset] = useState(false);
+    const [showPrivacyNotice, setShowPrivacyNotice] = useState(false);
+    const [needsConsent, setNeedsConsent] = useState(false);   // notice not yet accepted (or changed)
     const [showProfileCompletionPrompt, setShowProfileCompletionPrompt] = useState(false);
     const [showAIMatcherModal, setShowAIMatcherModal] = useState(false);
     const [showCourseChat, setShowCourseChat] = useState(false);   // "Ask AI" on the Courses page
@@ -588,6 +591,13 @@ const EduConnectApp = () => {
         }).catch(() => { });
     }, [isAuthenticated]);
 
+    // Accounts that have not accepted the current Privacy Notice (older accounts, or after
+    // the notice changes) are asked to confirm 18+ and accept it before continuing.
+    useEffect(() => {
+        if (!isAuthenticated) { setNeedsConsent(false); return; }
+        api('/api/consent/me').then((d) => setNeedsConsent(!!d?.needs_update)).catch(() => { });
+    }, [isAuthenticated]);
+
     // ── Handlers ─────────────────────────────────────────────────────────────
     // Clears the session and returns to the home screen. Used by logout
     // and after an account is deleted.
@@ -815,6 +825,7 @@ const EduConnectApp = () => {
                             setMenuOpen(false);
                         }} />
                         <MenuItem icon={Lock} label="Change password" onPress={() => { setShowPasswordReset(true); setMenuOpen(false); }} />
+                        <MenuItem icon={FileText} label="Privacy notice" onPress={() => { setShowPrivacyNotice(true); setMenuOpen(false); }} />
                         <MenuItem icon={LogOut} label="Log out" danger onPress={() => { setMenuOpen(false); handleLogout(); }} />
                     </View>
                 </View>
@@ -1560,6 +1571,10 @@ const EduConnectApp = () => {
                 />
             )}
             {showPasswordReset && <PasswordResetPage onClose={() => setShowPasswordReset(false)} />}
+            {showPrivacyNotice && <PrivacyNoticeModal visible onClose={() => setShowPrivacyNotice(false)} />}
+            {isAuthenticated && needsConsent && (
+                <ConsentPrompt onAccept={() => setNeedsConsent(false)} onLogout={() => { setNeedsConsent(false); clearSession(); }} />
+            )}
             {showStudentProfile && <StudentProfile onClose={() => setShowStudentProfile(false)} onAccountDeleted={() => { setShowStudentProfile(false); clearSession(); }} />}
             {showTutorProfile && <TutorProfile onClose={() => setShowTutorProfile(false)} token={authToken} onAccountDeleted={() => { setShowTutorProfile(false); clearSession(); }} />}
             {showCourseManager && <TutorCourseManager onClose={() => setShowCourseManager(false)} />}

@@ -36,9 +36,10 @@ import push
 
 RING_TIMEOUT_SECONDS = int(os.getenv("CALL_RING_TIMEOUT_SECONDS", "45"))
 DISCONNECT_GRACE_SECONDS = int(os.getenv("CALL_DISCONNECT_GRACE_SECONDS", "10"))
-# Old app builds connect with { userId } only. Set to "true" once every client
-# sends { token } so sockets can't claim to be someone else.
-SOCKET_REQUIRE_JWT = os.getenv("SOCKET_REQUIRE_JWT", "false").lower() == "true"
+# Sockets must present a JWT, so a client can't claim to be someone else by sending
+# { userId } alone. The current app always sends { token }. Set SOCKET_REQUIRE_JWT=false
+# only temporarily, to let a very old build connect by userId.
+SOCKET_REQUIRE_JWT = os.getenv("SOCKET_REQUIRE_JWT", "true").lower() == "true"
 
 # Callables uid -> bool; returning True refuses the socket connection.
 CONNECT_GUARDS = []

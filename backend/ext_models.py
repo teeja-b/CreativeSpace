@@ -221,7 +221,20 @@ def define(db):
             db.CheckConstraint('satisfaction IS NULL OR (satisfaction >= 1 AND satisfaction <= 5)', name='ck_rec_feedback_satisfaction'),
         )
 
+    class ConsentRecord(db.Model):
+        """Append-only log of what a user agreed to, which version, and when (DPA s.24:
+        the controller must be able to show consent). A withdrawal is a new row with granted=False."""
+        __tablename__ = 'consent_record'
+        id = db.Column(db.Integer, primary_key=True)
+        user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
+        consent_type = db.Column(db.String(40), nullable=False)     # privacy_notice | age_18_plus
+        version = db.Column(db.String(20), nullable=False)          # notice version shown to the user
+        granted = db.Column(db.Boolean, nullable=False, default=True)
+        source = db.Column(db.String(20), nullable=False, default='app')   # register | app
+        created_at = db.Column(db.DateTime, default=now, nullable=False, index=True)
+
     return SimpleNamespace(
+        ConsentRecord=ConsentRecord,
         TutorEmbedding=TutorEmbedding, RecommendationLog=RecommendationLog,
         RecommendationFeedback=RecommendationFeedback,
         UserBlock=UserBlock, UserReport=UserReport, ReportStatusHistory=ReportStatusHistory,
