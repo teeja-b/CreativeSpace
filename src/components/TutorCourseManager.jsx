@@ -16,7 +16,7 @@ import {
 import { Text, colors as C, font, radius, shadow, useCompact } from '../theme';
 import {
   Upload, X, Plus, FileText, Video, Trash2,
-  CheckCircle, AlertCircle, FolderPlus,
+  CheckCircle, AlertCircle, FolderPlus, ChevronUp, ChevronDown,
 } from 'lucide-react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -102,8 +102,8 @@ const Btn = ({ label, onPress, color = '#2F5BEA', disabled, icon, style }) => (
 );
 
 const FileTypeIcon = ({ type }) => {
-  const colors = { pdf: '#DC2626', video: '#EF4444' };
-  return <FileText size={16} color={colors[type] || '#6b7280'} />;
+  if (type === 'video') return <Video size={16} color="#EF4444" />;
+  return <FileText size={16} color={type === 'pdf' ? '#DC2626' : '#6b7280'} />;
 };
 
 // ── TutorCourseManager ────────────────────────────────────────────────────────
@@ -134,11 +134,11 @@ const TutorCourseManager = ({ onClose }) => {
     offline_available: false, published: false,
   });
 
-  const [sectionForm, setSectionForm] = useState({ title: '', description: '', order: 0 });
+  const [sectionForm, setSectionForm] = useState({ title: '', description: '' });
 
   const [materialForm, setMaterialForm] = useState({
     title: '', description: '', type: '',
-    file: null, fileName: '', order: 0, duration: 0,
+    file: null, fileName: '', duration: 0,
   });
 
   // ── API calls ───────────────────────────────────────────────────────────
@@ -167,6 +167,61 @@ const TutorCourseManager = ({ onClose }) => {
       setSections([]);
     }
   };
+
+  // ── reorder: saved straight away; students see the same order ─────────
+  const saveOrder = async (url, ids) => {
+    const token = await getToken();
+    const res = await fetch(`${API_URL}${url}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}));
+      throw new Error(e.message || e.error || 'Could not save the new order.');
+    }
+  };
+  const swapped = (arr, i, j) => { const a = [...arr]; [a[i], a[j]] = [a[j], a[i]]; return a; };
+
+  const moveSection = async (index, dir) => {
+    const j = index + dir;
+    if (!selectedCourse || j < 0 || j >= sections.length) return;
+    const next = swapped(sections, index, j);
+    setSections(next);
+    try {
+      await saveOrder(`/api/courses/${selectedCourse.id}/sections/order`, next.map(x => x.id));
+    } catch (e) {
+      notify('Order not saved', e.message);
+      fetchSections(selectedCourse.id);
+    }
+  };
+
+  const moveMaterial = async (sectionId, index, dir) => {
+    const mats = sections.find(x => x.id === sectionId)?.materials || [];
+    const j = index + dir;
+    if (!selectedCourse || j < 0 || j >= mats.length) return;
+    const nextMats = swapped(mats, index, j);
+    setSections(prev => prev.map(x => (x.id === sectionId ? { ...x, materials: nextMats } : x)));
+    try {
+      await saveOrder(`/api/sections/${sectionId}/materials/order`, nextMats.map(m => m.id));
+    } catch (e) {
+      notify('Order not saved', e.message);
+      fetchSections(selectedCourse.id);
+    }
+  };
+
+  const OrderButtons = ({ index, count, onMove, what }) => (
+    <View style={s.orderBtns}>
+      <TouchableOpacity style={[s.orderBtn, index === 0 && s.orderBtnOff]} disabled={index === 0}
+        onPress={() => onMove(index, -1)} accessibilityLabel={`Move ${what} up`}>
+        <ChevronUp size={16} color="#374151" />
+      </TouchableOpacity>
+      <TouchableOpacity style={[s.orderBtn, index === count - 1 && s.orderBtnOff]} disabled={index === count - 1}
+        onPress={() => onMove(index, 1)} accessibilityLabel={`Move ${what} down`}>
+        <ChevronDown size={16} color="#374151" />
+      </TouchableOpacity>
+    </View>
+  );
 
   useEffect(() => { fetchCourses(); }, []);
   useEffect(() => { if (selectedCourse) fetchSections(selectedCourse.id); }, [selectedCourse]);
@@ -213,7 +268,7 @@ const TutorCourseManager = ({ onClose }) => {
       notify('✓ Success', 'Section created!');
       setSections([...sections, data.section]);
       setShowSectionForm(false);
-      setSectionForm({ title: '', description: '', order: 0 });
+      setSectionForm({ title: '', description: '' });
     } catch (e) {
       notify('Error', 'Failed to create section');
     }
@@ -260,7 +315,6 @@ const TutorCourseManager = ({ onClose }) => {
       formData.append('title',       materialForm.title);
       formData.append('description', materialForm.description);
       formData.append('type',        materialForm.type);
-      formData.append('order',       materialForm.order);
       formData.append('duration',    materialForm.duration);
 
       const res = await fetch(`${API_URL}/api/upload/material`, {
@@ -270,7 +324,7 @@ const TutorCourseManager = ({ onClose }) => {
       });
       if (!res.ok) { const e = await res.json(); throw new Error(e.error || 'Upload failed'); }
       notify('✓ Uploaded', 'Material uploaded to Cloudinary!');
-      setMaterialForm({ title: '', description: '', type: '', file: null, fileName: '', order: 0, duration: 0 });
+      setMaterialForm({ title: '', description: '', type: '', file: null, fileName: '', duration: 0 });
       setSelectedSection(null);
       await fetchSections(selectedCourse.id);
     } catch (e) {
@@ -502,7 +556,6 @@ const TutorCourseManager = ({ onClose }) => {
                   <Text style={s.sectionFormTitle}>New Section</Text>
                   <TextInput style={s.input} placeholder="Section title (e.g., Module 1: Introduction)" value={sectionForm.title} onChangeText={v => setSectionForm(f => ({ ...f, title: v }))} placeholderTextColor="#9ca3af" />
                   <TextInput style={[s.input, s.textarea]} placeholder="Description (optional)" value={sectionForm.description} onChangeText={v => setSectionForm(f => ({ ...f, description: v }))} multiline numberOfLines={2} placeholderTextColor="#9ca3af" />
-                  <TextInput style={[s.input, { width: 80 }]} placeholder="Order" value={String(sectionForm.order)} onChangeText={v => setSectionForm(f => ({ ...f, order: parseInt(v) || 0 }))} keyboardType="numeric" placeholderTextColor="#9ca3af" />
                   <View style={s.row}>
                     <Btn label="Create Section" color="#059669" onPress={handleCreateSection} style={s.rowBtn} />
                     <TouchableOpacity style={s.cancelBtn} onPress={() => setShowSectionForm(false)}>
@@ -519,14 +572,15 @@ const TutorCourseManager = ({ onClose }) => {
                   <Text style={s.emptyText}>No sections yet. Create one to start adding materials.</Text>
                 </View>
               ) : (
-                sections.map(section => (
+                sections.map((section, sIdx) => (
                   <View key={section.id} style={s.sectionCard}>
                     <View style={s.sectionRow}>
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={s.sectionTitle} numberOfLines={2}>{section.title}</Text>
+                        <Text style={s.sectionTitle} numberOfLines={2}>{sIdx + 1}. {section.title}</Text>
                         {section.description ? <Text style={s.sectionDesc}>{section.description}</Text> : null}
                         <Text style={s.sectionMeta}>{section.material_count || 0} materials</Text>
                       </View>
+                      <OrderButtons index={sIdx} count={sections.length} what="section" onMove={moveSection} />
                       <TouchableOpacity style={s.deleteIconBtn} onPress={() => handleDeleteSection(section.id)}>
                         <Trash2 size={16} color="#dc2626" />
                       </TouchableOpacity>
@@ -541,6 +595,8 @@ const TutorCourseManager = ({ onClose }) => {
                           <Text style={s.matType}>{mat.type}</Text>
                         </View>
                         {mat.duration > 0 && <Text style={s.matDur}>{mat.duration} min</Text>}
+                        <OrderButtons index={idx} count={section.materials.length} what="material"
+                          onMove={(i, d) => moveMaterial(section.id, i, d)} />
                       </View>
                     ))}
 
@@ -591,14 +647,8 @@ const TutorCourseManager = ({ onClose }) => {
                     </Text>
                   </View>
 
-                  <View style={s.twoCol}>
-                    <View style={s.col}>
-                      <Field label="Order" value={String(materialForm.order)} onChangeText={v => setMaterialForm(f => ({ ...f, order: parseInt(v) || 0 }))} keyboardType="numeric" placeholder="0" />
-                    </View>
-                    <View style={s.col}>
-                      <Field label="Duration (min)" value={String(materialForm.duration)} onChangeText={v => setMaterialForm(f => ({ ...f, duration: parseInt(v) || 0 }))} keyboardType="numeric" placeholder="Optional" />
-                    </View>
-                  </View>
+                  <Field label="Duration (min)" value={String(materialForm.duration)} onChangeText={v => setMaterialForm(f => ({ ...f, duration: parseInt(v) || 0 }))} keyboardType="numeric" placeholder="Optional" />
+                  <Text style={s.fileHint}>New materials are added at the end of the section. Use the arrows to change the order.</Text>
 
                   <View style={s.row}>
                     <TouchableOpacity
@@ -708,6 +758,9 @@ const s = StyleSheet.create({
   sectionDesc:    { fontSize: 12, color: C.textMuted, marginTop: 2 },
   sectionMeta:    { fontSize: 11, color: C.textSubtle, marginTop: 3 },
   deleteIconBtn:  { padding: 6, backgroundColor: C.dangerSoft, borderRadius: radius.sm, flexShrink: 0 },
+  orderBtns:      { flexDirection: 'row', gap: 4, flexShrink: 0 },
+  orderBtn:       { padding: 6, backgroundColor: C.tile, borderRadius: radius.sm },
+  orderBtnOff:    { opacity: 0.3 },
 
   // section form
   sectionFormBox:   { backgroundColor: C.primarySoft, borderRadius: radius.md, padding: 12, marginBottom: 10, borderWidth: 1.5, borderColor: C.primaryRing, gap: 8 },

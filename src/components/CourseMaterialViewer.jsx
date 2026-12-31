@@ -4,7 +4,10 @@
  * short-lived link (GET /api/materials/<id>/view) and shows the file in-app.
  * PDFs open in the server's pdf.js viewer page, videos in the app's own player.
  * There are no Download / Open-in-browser buttons and no file links in the app.
- * Dependencies: react-native-webview, expo-av, @expo/vector-icons
+ * While this screen is open, screenshots and screen recording are blocked
+ * (expo-screen-capture: fully on Android; on iOS recordings and screenshots are
+ * hidden where the OS allows; not possible on the web).
+ * Dependencies: react-native-webview, expo-av, expo-screen-capture, @expo/vector-icons
  */
 
 import React, { useState, useEffect } from 'react';
@@ -26,6 +29,15 @@ import { Feather as Icon } from '@expo/vector-icons';
 import { Video, ResizeMode } from 'expo-av';
 import { API_URL as CONFIG_API_URL } from '../utils/config';
 import { getFreshAccessToken } from '../utils/auth';
+import { requireOptionalNativeModule } from 'expo';
+
+// Load expo-screen-capture only if this build of the app contains it, so an older
+// APK without the native part keeps working (it just can't block screenshots).
+let ScreenCapture = null;
+if (Platform.OS !== 'web' && requireOptionalNativeModule('ExpoScreenCapture')) {
+  try { ScreenCapture = require('expo-screen-capture'); } catch { ScreenCapture = null; }
+}
+const CAPTURE_KEY = 'course-materials';
 
 const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) => {
   const [sections, setSections] = useState([]);
@@ -46,6 +58,13 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
   useEffect(() => {
     if (courseId) fetchSections();
   }, [courseId]);
+
+  // No screenshots or screen recording while the student is in the course materials.
+  useEffect(() => {
+    if (!ScreenCapture) return undefined;
+    ScreenCapture.preventScreenCaptureAsync(CAPTURE_KEY).catch(() => {});
+    return () => { ScreenCapture.allowScreenCaptureAsync(CAPTURE_KEY).catch(() => {}); };
+  }, []);
 
   const fetchSections = async () => {
     setLoading(true);

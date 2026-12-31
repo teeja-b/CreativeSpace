@@ -4411,7 +4411,7 @@ def upload_material():
         # Get material metadata
         material_title = request.form.get('title', file.filename)
         material_type = material_kind
-        order = int(request.form.get('order', 0))
+        order_raw = (request.form.get('order') or '').strip()
         duration = request.form.get('duration', 0)
         
         print(f"[UPLOAD] File: {file.filename}")
@@ -4452,6 +4452,10 @@ def upload_material():
         print(f"[UPLOAD] ✅ Uploaded to Cloudinary (private): {public_id}")
         section_id_raw = request.form.get('section_id')
         section_id = int(section_id_raw) if section_id_raw else None
+        # New materials go to the end of their section; tutors reorder with
+        # PUT /api/sections/<id>/materials/order (course_order.py)
+        order = int(order_raw) if order_raw.lstrip('-').isdigit() else \
+            _course_order.next_order(db, CourseMaterial, section_id=section_id)
         # Create database record with Cloudinary URL
         material = CourseMaterial(
             course_id=course_id,
@@ -4506,13 +4510,13 @@ def get_course_sections(course_id):
         
         sections = CourseSection.query.filter_by(
             course_id=course_id
-        ).order_by(CourseSection.order).all()
+        ).order_by(CourseSection.order, CourseSection.id).all()
         
         sections_list = []
         for section in sections:
             materials = CourseMaterial.query.filter_by(
                 section_id=section.id
-            ).order_by(CourseMaterial.order).all()
+            ).order_by(CourseMaterial.order, CourseMaterial.id).all()
             
             sections_list.append({
                 'id': section.id,
@@ -4559,7 +4563,9 @@ def create_course_section(course_id):
             course_id=course_id,
             title=data['title'],
             description=data.get('description', ''),
-            order=data.get('order', 0)
+            # New sections go to the end; tutors reorder with PUT /api/courses/<id>/sections/order
+            order=data['order'] if isinstance(data.get('order'), int) else
+                  _course_order.next_order(db, CourseSection, course_id=course_id)
         )
         db.session.add(section)
         db.session.commit()
@@ -6162,9 +6168,12 @@ booking_service = _booking.register(app, db, M, _core_models, notify, safety=saf
 import chat_access as _chat_access  # noqa: E402
 import mock_payment as _mock_payment  # noqa: E402
 import course_media as _course_media_mod  # noqa: E402
+import course_order as _course_order  # noqa: E402
 chat_access_service = _chat_access.register(app, db, {**_core_models, 'TutoringSession': TutoringSession},
                                             socketio=socketio, active_connections=active_connections, notify=notify)
 _mock_payment.register(app, db, _core_models, notify, chat_access=chat_access_service)
+# Tutors reorder sections and materials (course_order.py)
+_course_order.register(app, db, {'Course': Course, 'CourseSection': CourseSection, 'CourseMaterial': CourseMaterial})
 # Course materials: PDF / video only, viewed in the app through short-lived links, never downloaded
 _course_media = type('CourseMedia', (), _course_media_mod.register(
     app, db, {'Course': Course, 'CourseMaterial': CourseMaterial, 'Enrollment': Enrollment, 'User': User},
