@@ -18,7 +18,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   SafeAreaView,
-  Modal,
+  BackHandler,
   Platform,
   Image,
 } from 'react-native';
@@ -59,10 +59,22 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
     if (courseId) fetchSections();
   }, [courseId]);
 
+  // Android back button closes the player first (it is no longer a Modal).
+  useEffect(() => {
+    if (!playerVisible || Platform.OS !== 'android') return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { closePlayer(); return true; });
+    return () => sub.remove();
+  }, [playerVisible]);
+
   // No screenshots or screen recording while the student is in the course materials.
   useEffect(() => {
-    if (!ScreenCapture) return undefined;
-    ScreenCapture.preventScreenCaptureAsync(CAPTURE_KEY).catch(() => {});
+    if (!ScreenCapture) {
+      if (Platform.OS !== 'web') console.warn('[COURSE] expo-screen-capture is not in this build: screenshots are NOT blocked. Run "npx expo install expo-screen-capture" and rebuild the app.');
+      return undefined;
+    }
+    ScreenCapture.preventScreenCaptureAsync(CAPTURE_KEY)
+      .then(() => console.log('[COURSE] screenshot blocking on'))
+      .catch((e) => console.warn('[COURSE] screenshot blocking failed:', e?.message));
     return () => { ScreenCapture.allowScreenCaptureAsync(CAPTURE_KEY).catch(() => {}); };
   }, []);
 
@@ -143,7 +155,7 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
 
   // ─── Material Player Modal (view only) ──────────────────────────
   const renderPlayerModal = () => {
-    if (!selectedMaterial) return null;
+    if (!selectedMaterial || !playerVisible) return null;
     const v = viewer || {};
     const done = () => setViewer(cur => (cur && !cur.error ? { ...cur, loading: false } : cur));
     const fail = (msg) => setViewer({ error: msg || 'This material could not be loaded. Close it and try again.' });
@@ -230,7 +242,9 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
     };
 
     return (
-      <Modal visible={playerVisible} animationType="slide" onRequestClose={closePlayer}>
+      // Not a <Modal>: on Android a Modal is a separate window that screenshot blocking does
+      // not cover. Drawn as a full-screen layer inside the main window instead.
+      <View style={styles.playerLayer}>
         <SafeAreaView style={[styles.playerModal, sysPad]}>
           <View style={styles.playerHeader}>
             <View style={styles.playerHeaderLeft}>
@@ -259,12 +273,13 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
             <Text style={styles.viewOnlyText}>View only. Course materials can't be downloaded.</Text>
           </View>
         </SafeAreaView>
-      </Modal>
+      </View>
     );
   };
 
   // ─── Main Screen ─────────────────────────────────────────────────
   return (
+    <View style={styles.root}>
     <SafeAreaView style={[styles.container, sysPad]}>
       <View style={styles.courseHeader}>
         <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -399,8 +414,9 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
         </View>
       </ScrollView>
 
-      {renderPlayerModal()}
     </SafeAreaView>
+    {renderPlayerModal()}
+    </View>
   );
 };
 
@@ -469,6 +485,8 @@ const styles = StyleSheet.create({
   offlineTitle: { fontSize: 12, fontWeight: '700', color: '#1E3A5F' },
   offlineSub: { fontSize: 11, color: '#3B82F6', marginTop: 2 },
 
+  root: { flex: 1 },
+  playerLayer: { ...StyleSheet.absoluteFillObject, zIndex: 100, elevation: 100, backgroundColor: C.text },
   playerModal: { flex: 1, backgroundColor: C.text },
   playerHeader: { backgroundColor: C.text, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12 },
   playerHeaderLeft: { flex: 1, marginRight: 10 },
