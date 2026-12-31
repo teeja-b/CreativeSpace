@@ -1,9 +1,13 @@
 import { Audio } from 'expo-av';
-import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import { Platform } from "react-native";
 import { API_URL } from './utils/config';
 import { storage } from './utils/storage';
+// Push registration, notification channels and the Accept / Decline buttons
+// live in the call system (src/calls). This file delegates to it.
+import {
+    registerForPush, setupNotificationInfrastructure, unregisterForPush,
+} from './calls/callNotifications';
 
 /* ─────────────────────────────────────────────────────────────
    SAFE IMPORT: expo-notifications ONLY on native
@@ -133,86 +137,20 @@ export const getActiveChatPartner = () => activeChatPartnerId;
    BACKEND TOKEN REGISTRATION
 ───────────────────────────────────────────────────────────── */
 
-async function registerTokenWithBackend(token, deviceType) {
-    try {
-        const authToken = await storage.getItem('token');
-        if (!authToken) return false;
-
-        const response = await fetch(`${API_URL}/api/notifications/register-token`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${authToken}`,
-            },
-            body: JSON.stringify({ token, platform: deviceType }),
-        });
-
-        if (response.ok) {
-            await storage.setItem('fcm_token', token);
-            console.log('✅ [FCM] Token registered with backend');
-            return true;
-        }
-
-        return false;
-
-    } catch (error) {
-        console.error('❌ [FCM] Backend registration error:', error);
-        return false;
-    }
-}
-
 /* ─────────────────────────────────────────────────────────────
    NOTIFICATION HANDLER (SAFE)
 ───────────────────────────────────────────────────────────── */
 
 export function registerNotificationHandler() {
-    if (!Notifications) return;
-
-    Notifications.setNotificationHandler({
-        handleNotification: async (notification) => {
-            const data = notification.request.content.data || {};
-
-            if (data.type === "call" || data.type === "incoming_call") {
-                await playRingtone(data.callerName || "Someone");
-            }
-
-            // shouldShowBanner / shouldShowList are what current expo-notifications
-            // versions read; with only shouldShowAlert, notifications that arrive
-            // while the app is open were not displayed.
-            return {
-                shouldShowAlert: true,
-                shouldShowBanner: true,
-                shouldShowList: true,
-                shouldPlaySound: true,
-                shouldSetBadge: false,
-            };
-        },
-    });
+    // The call system installs the handler when it is imported
+    // (calls/callNotifications.native.js): incoming calls go to the in-app
+    // call screen, messages show as banners. Nothing to do here any more.
 }
 
 async function setupChannelsAndPermission() {
     if (!Notifications) return false;
-    // ── ANDROID CHANNELS
-    if (Platform.OS === 'android' && Notifications) {
-        await Notifications.setNotificationChannelAsync('calls', {
-            name: 'Incoming Calls',
-            importance: Notifications.AndroidImportance.MAX,
-            vibrationPattern: [0, 250, 250, 250],
-            sound: 'ringtone.wav',
-        });
-
-        await Notifications.setNotificationChannelAsync('messages', {
-            name: 'Messages',
-            importance: Notifications.AndroidImportance.HIGH,
-            sound: 'default',
-        });
-
-        await Notifications.setNotificationChannelAsync('general', {
-            name: 'General',
-            importance: Notifications.AndroidImportance.DEFAULT,
-            sound: 'default',
-        });
-    }
+    // ── ANDROID CHANNELS + Accept / Decline buttons (call system)
+    await setupNotificationInfrastructure();
 
     // ── PERMISSIONS
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
@@ -256,8 +194,8 @@ export async function initializeFCM(onMessageCallback) {
         return false;
     }
 
-    // ── PUSH TOKEN
-    await registerPushToken();
+    // ── PUSH TOKEN (forced at login so this phone is bound to this user)
+    await registerPushToken({ force: true });
 
     // ── LISTENER
     if (onMessageCallback && Notifications) {
@@ -277,26 +215,16 @@ export async function initializeFCM(onMessageCallback) {
    push calls until something else happened to re-register it.
 ───────────────────────────────────────────────────────────── */
 
-export async function registerPushToken() {
+export async function registerPushToken({ force = false } = {}) {
     if (!Notifications || Platform.OS === 'web' || !Device.isDevice) return false;
-    const { status } = await Notifications.getPermissionsAsync();
-    if (status !== 'granted') return false;
-
-    const projectId = Constants.expoConfig?.extra?.eas?.projectId;
-    if (!projectId) {
-        console.warn('⚠️ [FCM] No EAS projectId in app.json — run `npx eas-cli init`');
-        return false;
-    }
-
+    // Android registers its native FCM token: the server then sends data
+    // messages and the app draws the call notification itself, with
+    // Accept / Decline buttons, even when the app is closed.
     for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-            const { data: expoPushToken } = await Notifications.getExpoPushTokenAsync({ projectId });
-            console.log('📱 [FCM] Expo push token:', expoPushToken);
-            const deviceType = Platform.OS === 'ios' ? 'ios' : 'android';
-            if (await registerTokenWithBackend(expoPushToken, deviceType)) return true;
-        } catch (e) {
-            console.warn(`⚠️ [FCM] Push token attempt ${attempt} failed:`, e.message);
-        }
+        const res = await registerForPush({ force: force || attempt > 1 });
+        if (res?.ok) return true;
+        if (res?.reason === 'permission' || res?.reason === 'not_device') return false;
+        console.warn(`⚠️ [FCM] Push registration attempt ${attempt} failed:`, res?.reason, res?.error || '');
         await new Promise((r) => setTimeout(r, attempt * 3000));
     }
     console.warn('❌ [FCM] Could not register push token with the server');
@@ -307,28 +235,7 @@ export async function registerPushToken() {
 // needed). Pushes sent to a channel that doesn't exist yet are dropped.
 export async function setupNotificationChannels() {
     if (!Notifications || Platform.OS !== 'android') return;
-    try {
-        await Notifications.setNotificationChannelAsync('calls', {
-            name: 'Incoming Calls',
-            importance: Notifications.AndroidImportance.MAX,
-            vibrationPattern: [0, 250, 250, 250],
-            sound: 'ringtone.wav',
-            lockscreenVisibility: Notifications.AndroidNotificationVisibility?.PUBLIC,
-            bypassDnd: true,
-        });
-        await Notifications.setNotificationChannelAsync('messages', {
-            name: 'Messages',
-            importance: Notifications.AndroidImportance.HIGH,
-            sound: 'default',
-        });
-        await Notifications.setNotificationChannelAsync('general', {
-            name: 'General',
-            importance: Notifications.AndroidImportance.DEFAULT,
-            sound: 'default',
-        });
-    } catch (e) {
-        console.warn('⚠️ [FCM] Channel setup failed:', e.message);
-    }
+    await setupNotificationInfrastructure();
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -336,31 +243,13 @@ export async function setupNotificationChannels() {
 ───────────────────────────────────────────────────────────── */
 
 export async function unregisterFCMToken() {
+    // Called on logout, before the tokens are cleared, so this phone stops
+    // ringing for the account that logged out.
     try {
-        const token = await storage.getItem('fcm_token');
-        if (!token) return true;
-
-        const authToken = await storage.getItem('token');
-
-        if (!authToken) {
-            await storage.removeItem('fcm_token');
-            return true;
-        }
-
-        await fetch(`${API_URL}/api/notifications/unregister-token`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${authToken}`,
-            },
-            body: JSON.stringify({ token }),
-        });
-
-        await storage.removeItem('fcm_token');
-        return true;
-
-    } catch (error) {
-        console.error('❌ [FCM] Unregister error:', error);
-        return false;
+        await unregisterForPush();
+    } catch (e) {
+        console.warn('⚠️ [FCM] Unregister failed:', e?.message);
     }
+    await storage.removeItem('fcm_token');
+    return true;
 }

@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-    AlertCircle, BookOpen, CheckCircle, Clock, Download, Plus, Send, Sparkles, Star, TrendingUp, Users, X,
+    AlertCircle, BookOpen, CheckCircle, Clock, Plus, Send, Sparkles, Star, TrendingUp, Users, X,
 } from 'lucide-react-native';
 import { colors, font, radius, Text, tones } from '../theme';
 import { API_URL } from '../utils/config';
@@ -76,7 +76,6 @@ const CourseCard = ({ course, onView, onEnroll, enrolling }) => {
                     {course.rating > 0 ? `${Number(course.rating).toFixed(1)}/5 · ` : ''}
                     {`${course.total_students || 0} ${course.total_students === 1 ? 'student' : 'students'}`}
                 </Fact>
-                {course.offline_available ? <Fact icon={Download}>Available offline</Fact> : null}
             </View>
             {course.why?.length ? (
                 <View style={st.whyBox}>

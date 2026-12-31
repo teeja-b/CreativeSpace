@@ -4403,9 +4403,14 @@ def upload_material():
         if file.filename == '':
             return jsonify({'error': 'No file selected'}), 400
         
+        # Only PDFs and videos (course_media.py). Anything else is refused.
+        material_kind = _course_media.kind_for_upload(file.filename, file.mimetype)
+        if not material_kind:
+            return jsonify({'error': 'Only PDF and video files (MP4, MOV, M4V, WEBM, MKV) can be uploaded.'}), 400
+
         # Get material metadata
         material_title = request.form.get('title', file.filename)
-        material_type = request.form.get('type', 'document')
+        material_type = material_kind
         order = int(request.form.get('order', 0))
         duration = request.form.get('duration', 0)
         
@@ -4422,35 +4427,29 @@ def upload_material():
         if file_size > 500 * 1024 * 1024:
             return jsonify({'error': 'File too large (max 500MB)'}), 400
         
-        # Determine Cloudinary resource type
-        file_ext = file.filename.rsplit('.', 1)[1].lower() if '.' in file.filename else ''
-        
-        if file_ext in ['mp4', 'mov', 'avi', 'mkv', 'webm', 'mp3', 'wav', 'ogg']:
-            resource_type = 'video'
-        elif file_ext in ['pdf', 'doc', 'docx', 'txt', 'xls', 'xlsx', 'ppt', 'pptx', 'zip']:
-            resource_type = 'raw'
-        else:
-            resource_type = 'image'
-        
-        print(f"[UPLOAD] Resource type: {resource_type}")
-        print(f"[UPLOAD] Uploading to Cloudinary...")
-        
-        # Secure filename
+        # Stored as a private ("authenticated") Cloudinary asset: there is no public link.
+        # Students view it through /api/materials/<id>/view (course_media.py).
+        file_ext = file.filename.rsplit('.', 1)[1].lower()
+        resource_type = 'raw' if material_kind == 'pdf' else 'video'
         filename = secure_filename(file.filename)
-        
-        # Upload to Cloudinary
+        stem = filename.rsplit('.', 1)[0] if '.' in filename else filename
+        print(f"[UPLOAD] Resource type: {resource_type} (private)")
+
         upload_result = cloudinary.uploader.upload(
             file,
             resource_type=resource_type,
+            type='authenticated',
             folder=f'course-materials/{course_id}',
-            public_id=f"{datetime.utcnow().timestamp()}_{filename}",
+            # raw files keep their extension in the id; videos get it as the format
+            public_id=f"{datetime.utcnow().timestamp():.0f}_{filename if resource_type == 'raw' else stem}",
             overwrite=False
         )
-        
-        cloudinary_url = upload_result['secure_url']
+
         public_id = upload_result['public_id']
-        
-        print(f"[UPLOAD] ✅ Uploaded to Cloudinary: {cloudinary_url}")
+        cloudinary_url = _course_media.make_ref(resource_type, public_id,
+                                                '' if resource_type == 'raw' else (upload_result.get('format') or file_ext))
+
+        print(f"[UPLOAD] ✅ Uploaded to Cloudinary (private): {public_id}")
         section_id_raw = request.form.get('section_id')
         section_id = int(section_id_raw) if section_id_raw else None
         # Create database record with Cloudinary URL
@@ -4459,7 +4458,7 @@ def upload_material():
             section_id=section_id,
             title=material_title,
             material_type=material_type,
-            file_path=cloudinary_url,  # ✅ Store Cloudinary URL
+            file_path=cloudinary_url,  # private reference, never a public link
             file_size=file_size,
             order=order,
             duration=int(duration) if duration else None
@@ -4479,8 +4478,7 @@ def upload_material():
                 'title': material.title,
                 'type': material.material_type,
                 'file_size': material.file_size,
-                'file_url': cloudinary_url,
-                'public_id': public_id,
+                'kind': material_type,
                 'order': material.order,
                 'duration': material.duration,
                 'created_at': material.created_at.isoformat()
@@ -4526,7 +4524,7 @@ def get_course_sections(course_id):
                     'id': m.id,
                     'title': m.title,
                     'type': m.material_type,
-                    'file_path': m.file_path,
+                    'kind': _course_media_mod.material_kind(m),   # 'pdf' | 'video' | None; no file link
                     'file_size': m.file_size,
                     'duration': m.duration,
                     'order': m.order,
@@ -4659,6 +4657,9 @@ def get_course_materials(course_id):
 @jwt_required()
 def download_course_for_offline(course_id):
     """Record course download for offline access - ONLY for offline_available courses"""
+    # Course materials are view-only in the app (course_media.py): offline downloads are switched off.
+    return jsonify({'error': 'downloads_disabled',
+                    'message': 'Course materials can only be viewed in the app, not downloaded.'}), 403
     try:
         user_id_str = get_jwt_identity()
         user_id = int(user_id_str)
@@ -4835,34 +4836,8 @@ def delete_material(material_id):
         
         # ✅ Delete from Cloudinary
         try:
-            # Extract public_id from Cloudinary URL
-            # Example URL: https://res.cloudinary.com/xxx/video/upload/v123/course-materials/1/file.mp4
-            file_path = material.file_path
-            
-            if 'cloudinary.com' in file_path:
-                # Extract public_id from URL
-                parts = file_path.split('/')
-                # Find the upload index
-                upload_index = parts.index('upload') if 'upload' in parts else -1
-                if upload_index > 0 and upload_index < len(parts) - 1:
-                    # Get everything after /upload/vXXX/
-                    public_id_parts = parts[upload_index + 2:]  # Skip version number
-                    public_id = '/'.join(public_id_parts)
-                    # Remove file extension
-                    public_id = public_id.rsplit('.', 1)[0]
-                    
-                    # Determine resource type
-                    resource_type = 'raw'
-                    if '/video/' in file_path:
-                        resource_type = 'video'
-                    elif '/image/' in file_path:
-                        resource_type = 'image'
-                    
-                    print(f"[DELETE] Deleting from Cloudinary: {public_id} (type: {resource_type})")
-                    
-                    # Delete from Cloudinary
-                    cloudinary.uploader.destroy(public_id, resource_type=resource_type)
-                    print(f"✅ [DELETE] Deleted from Cloudinary")
+            if _course_media_mod.destroy_asset(cloudinary, material.file_path):
+                print(f"✅ [DELETE] Deleted from Cloudinary")
         except Exception as cloudinary_error:
             print(f"⚠️ [DELETE] Cloudinary deletion failed (non-critical): {cloudinary_error}")
             # Continue with database deletion even if Cloudinary fails
@@ -4981,14 +4956,8 @@ def delete_course(course_id):
         
         for file_path in file_paths:
             try:
-                if 'cloudinary.com' in file_path:
-                    parts = file_path.split('/')
-                    if 'upload' in parts:
-                        i = parts.index('upload')
-                        public_id = '/'.join(parts[i + 2:]).rsplit('.', 1)[0]
-                        resource_type = ('video' if '/video/' in file_path
-                                         else 'image' if '/image/' in file_path else 'raw')
-                        cloudinary.uploader.destroy(public_id, resource_type=resource_type)
+                if _course_media_mod.destroy_asset(cloudinary, file_path):
+                    pass
                 elif os.path.isfile(file_path):
                     os.remove(file_path)
             except Exception as file_error:
@@ -5011,111 +4980,19 @@ def delete_course(course_id):
 
 @app.route('/api/materials/<int:material_id>/stream', methods=['GET', 'OPTIONS'])
 def stream_material(material_id):
-    """Stream video/audio/document file from Cloudinary"""
-    
+    """Retired: materials are only viewed in the app (GET /api/materials/<id>/view)."""
     if request.method == 'OPTIONS':
-        response = app.make_default_options_response()
-        response.headers['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
-        response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'
-        return response
-    
-    try:
-        print(f"\n{'='*70}")
-        print(f"[STREAM] Streaming material ID: {material_id}")
-        print(f"{'='*70}")
-        
-        material = CourseMaterial.query.get(material_id)
-        
-        if not material:
-            print(f"[STREAM ERROR] Material {material_id} not found in database")
-            return jsonify({'error': 'Material not found'}), 404
-        
-        print(f"[STREAM] Material found: {material.title}")
-        print(f"[STREAM] File URL: {material.file_path}")
-        
-        # ✅ Check if URL is from Cloudinary
-        if 'cloudinary.com' in material.file_path:
-            print(f"[STREAM] Redirecting to Cloudinary URL")
-            # Redirect to Cloudinary URL (browser will stream directly)
-            from flask import redirect
-            return redirect(material.file_path, code=302)
-        else:
-            # Fallback for legacy local files (if any)
-            print(f"[STREAM] Legacy local file detected")
-            file_path = material.file_path
-            
-            if not os.path.isabs(file_path):
-                file_path = os.path.join(os.getcwd(), file_path)
-            
-            if not os.path.exists(file_path):
-                return jsonify({'error': 'File not found on server'}), 404
-            
-            file_ext = file_path.rsplit('.', 1)[1].lower() if '.' in file_path else ''
-            
-            mime_types = {
-                'mp4': 'video/mp4',
-                'webm': 'video/webm',
-                'mov': 'video/quicktime',
-                'mp3': 'audio/mpeg',
-                'pdf': 'application/pdf',
-                'jpg': 'image/jpeg',
-                'png': 'image/png',
-            }
-            
-            mimetype = mime_types.get(file_ext, 'application/octet-stream')
-            
-            response = send_file(file_path, mimetype=mimetype, as_attachment=False)
-            return response
-        
-    except Exception as e:
-        print(f"❌ [STREAM ERROR] Exception: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        return jsonify({'error': 'Failed to stream material', 'details': str(e)}), 500
+        return '', 200
+    return jsonify({'error': 'gone', 'message': 'Open course materials in the EduConnect app.'}), 410
 
 @app.route('/api/materials/<int:material_id>/download', methods=['GET', 'OPTIONS'])
 def download_material(material_id):
-    """Download material file"""
-    
+    """Course materials cannot be downloaded."""
     if request.method == 'OPTIONS':
-        response = app.make_default_options_response()
-        
-        return response
-    
-    try:
-        print(f"\n[DOWNLOAD] Downloading material ID: {material_id}")
-        
-        material = CourseMaterial.query.get(material_id)
-        
-        if not material:
-            return jsonify({'error': 'Material not found'}), 404
-        
-        # Make sure path is absolute
-        file_path = material.file_path
-        if not os.path.isabs(file_path):
-            file_path = os.path.join(os.getcwd(), file_path)
-        
-        if not os.path.exists(file_path):
-            return jsonify({'error': 'File not found on server'}), 404
-        
-        file_ext = file_path.rsplit('.', 1)[1] if '.' in file_path else 'file'
-        
-        response = send_file(
-            file_path,
-            as_attachment=True,
-            download_name=f"{material.title}.{file_ext}"
-        )
+        return '', 200
+    return jsonify({'error': 'downloads_disabled',
+                    'message': 'Course materials can only be viewed in the app, not downloaded.'}), 403
 
-
-        print(f"✅ [DOWNLOAD] File sent successfully")
-        
-        return response
-        
-    except Exception as e:
-        print(f"❌ [DOWNLOAD ERROR] {str(e)}")
-        import traceback
-        print(traceback.format_exc())
-        return jsonify({'error': 'Failed to download material'}), 500
 @app.route('/api/tutor/courses', methods=['GET'])
 @jwt_required()
 def get_tutor_courses():
@@ -6284,9 +6161,14 @@ hybrid_ranker = _hybrid_matching.register(app, db, M, _core_models, socketio=soc
 booking_service = _booking.register(app, db, M, _core_models, notify, safety=safety_service, socketio=socketio)
 import chat_access as _chat_access  # noqa: E402
 import mock_payment as _mock_payment  # noqa: E402
+import course_media as _course_media_mod  # noqa: E402
 chat_access_service = _chat_access.register(app, db, {**_core_models, 'TutoringSession': TutoringSession},
                                             socketio=socketio, active_connections=active_connections, notify=notify)
 _mock_payment.register(app, db, _core_models, notify, chat_access=chat_access_service)
+# Course materials: PDF / video only, viewed in the app through short-lived links, never downloaded
+_course_media = type('CourseMedia', (), _course_media_mod.register(
+    app, db, {'Course': Course, 'CourseMaterial': CourseMaterial, 'Enrollment': Enrollment, 'User': User},
+    cloudinary, _is_admin))
 _api_docs.register(app)
 security.init_app(app, db, M, User)
 security.apply_route_limits(app)    # after every route exists

@@ -45,8 +45,14 @@ import Notifications from "./notifications";
 
 import {
     getActiveChatPartner, initializeFCM, isInCall, playRingtone, registerNotificationHandler, registerPushToken,
-    setupNotificationChannels, showLocalNotification, stopRingtone,
+    setupNotificationChannels, showLocalNotification, stopRingtone, unregisterFCMToken,
 } from './firebaseConfig';
+// Call notifications with Accept / Decline buttons (works when the app is closed)
+import { callApi } from './calls/callApi';
+import {
+    consumeLaunchResponse, dismissCallNotifications, onCallNotificationEvent, presentLocalCallNotification,
+} from './calls/callNotifications';
+import { setSocketConnected } from './calls/callState';
 import { API_URL } from './utils/config';
 import { storage } from './utils/storage';
 import {
@@ -106,6 +112,7 @@ const EduConnectApp = () => {
     const myUserIdRef = useRef(null);
     const ringTimeoutRef = useRef(null);
     const toastTimerRef = useRef(null);
+    const showToastRef = useRef(null);      // lets call helpers defined above showToast use it
     const pendingAutoJoinRef = useRef(null);
     const [appSocket, setAppSocket] = useState(null);
     // ── State ────────────────────────────────────────────────────────────────
@@ -160,11 +167,75 @@ const EduConnectApp = () => {
         setIncomingCallData(null);
     }, []);
 
+    // Shows the in-app incoming-call screen (ringtone + Accept / Decline).
+    // Used by the socket and by call notifications.
+    const showIncomingCall = useCallback((call) => {
+        if (!call?.meetingId || nativeCallActiveRef.current || isInCall()) return;
+        const cur = incomingCallRef.current;
+        if (cur && cur.meetingId === call.meetingId) return;          // already showing this call
+        playRingtone(call.callerName || 'Someone');
+        incomingCallRef.current = call;
+        setIncomingCallData(call);
+        clearTimeout(ringTimeoutRef.current);
+        ringTimeoutRef.current = setTimeout(() => {
+            const now = incomingCallRef.current;
+            if (now && now.meetingId === call.meetingId) {
+                clearIncomingCall();
+                showToastRef.current?.({ kind: 'call', title: 'Missed call', body: `from ${call.callerName}` });
+            }
+        }, 45_000);
+    }, [clearIncomingCall]);
+
+    // ACCEPT: tell the server (so the caller's app joins), then join the call.
+    const answerIncomingCall = useCallback(async (call) => {
+        if (!call?.meetingId) return;
+        clearIncomingCall();
+        dismissCallNotifications(call.meetingId);
+
+        const res = await callApi.accept(call.meetingId, { retries: 1, timeoutMs: 8000 });
+        let accepted = res.ok;
+        if (!accepted && res.status === 0 && appSocketRef.current?.connected) {
+            // No HTTP response (network) → try over the socket.
+            appSocketRef.current.emit('call_accepted', {
+                meetingId: call.meetingId, callerId: call.callerUserId, receiverId: null, acceptedBy: null,
+            });
+            accepted = true;
+        }
+        if (!accepted) {
+            showToastRef.current?.({ kind: 'call', title: 'Call ended', body: `${call.callerName || 'The caller'} is no longer calling` });
+            return;
+        }
+
+        setPendingAutoJoin({
+            meetingId: call.meetingId,
+            joinUrl: call.joinUrl || null,
+            callerName: call.callerName,
+            callerUserId: call.callerUserId,
+            callerTutorProfileId: call.callerTutorProfileId || null,
+            callerStudentId: call.callerStudentId || null,
+        });
+        setMenuOpen(false);
+        requestAnimationFrame(() => setCurrentView('chat'));
+    }, [clearIncomingCall]);
+
+    // DECLINE: stop ringing and tell the server (the caller sees "declined").
+    const declineIncomingCall = useCallback(async (call) => {
+        if (!call?.meetingId) return;
+        const cur = incomingCallRef.current;
+        if (cur && cur.meetingId === call.meetingId) clearIncomingCall();
+        dismissCallNotifications(call.meetingId);
+        const res = await callApi.decline(call.meetingId, { retries: 1, timeoutMs: 8000 });
+        if (!res.ok && res.status === 0 && appSocketRef.current?.connected) {
+            appSocketRef.current.emit('call_declined', { meetingId: call.meetingId });
+        }
+    }, [clearIncomingCall]);
+
     const showToast = useCallback((t) => {
         clearTimeout(toastTimerRef.current);
         setToast(t);
         toastTimerRef.current = setTimeout(() => setToast(null), 5000);
     }, []);
+    showToastRef.current = showToast;
 
     // ── Load Inter on the web ────────────────────────────────────────────────
     useEffect(() => {
@@ -260,28 +331,55 @@ const EduConnectApp = () => {
             console.log('FCM not available:', e);
         }
     }, [isAuthenticated]);
-    // ── Expo notification response handler (tap on push) ────────────────────
+    // ── Call notifications: Accept / Decline buttons, taps, cancellations ──────
+    // Events from src/calls/callNotifications. Events that happen before this
+    // subscribes (app opened by tapping a notification) are queued and
+    // delivered here once the user is logged in.
     useEffect(() => {
-        const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-            const data = response.notification.request.content.data || {};
-            if (data.type === 'call') {
-                stopRingtone();
-                setPendingAutoJoin({
-                    meetingId: data.meetingId,
-                    joinUrl: data.joinUrl,
-                    callerName: data.callerName,
-                    callerUserId: data.callerId,
-                    callerTutorProfileId: null,
-                    callerStudentId: null,
-                });
+        if (!isAuthenticated) return undefined;
+        const toCall = (c = {}) => ({
+            meetingId: c.callId || c.meetingId,
+            joinUrl: null,
+            callerName: c.callerName || 'Unknown Caller',
+            callerUserId: c.callerId ?? null,
+            callerTutorProfileId: null,
+            callerStudentId: null,
+        });
+        const unsubscribe = onCallNotificationEvent(async (ev) => {
+            if (ev.kind === 'incoming') {
+                // Push arrived while the app is open → in-app call screen.
+                if (ev.call?.expiresAt && Date.now() > ev.call.expiresAt) return;
+                showIncomingCall(toCall(ev.call));
+            } else if (ev.kind === 'cancelled') {
+                const cur = incomingCallRef.current;
+                dismissCallNotifications(ev.callId);
+                if (cur && (!ev.callId || cur.meetingId === ev.callId)) {
+                    clearIncomingCall();
+                    showToastRef.current?.({ kind: 'call', title: 'Missed call', body: `from ${cur.callerName}` });
+                }
+            } else if (ev.kind === 'response') {
+                const call = toCall(ev.call);
+                if (ev.action === 'accept') {
+                    answerIncomingCall(call);
+                } else if (ev.action === 'decline') {
+                    declineIncomingCall(call);
+                } else {
+                    // Tapped the notification itself → show the call screen if it's still ringing.
+                    dismissCallNotifications(call.meetingId);
+                    const res = await callApi.status(call.meetingId, { timeoutMs: 6000 });
+                    if (res.ok && res.data?.call?.isRinging) showIncomingCall(call);
+                    else showToastRef.current?.({ kind: 'call', title: 'Missed call', body: `from ${call.callerName}` });
+                }
+            } else if (ev.kind === 'open-message') {
+                if (ev.conversationId) setOpenConversationId(ev.conversationId);
                 setCurrentView('chat');
-            } else if (data.type === 'message') {
-                setOpenConversationId(data.conversationId);
+            } else if (ev.kind === 'open-missed') {
                 setCurrentView('chat');
             }
         });
-        return () => sub?.remove?.();
-    }, []);
+        consumeLaunchResponse();
+        return unsubscribe;
+    }, [isAuthenticated, showIncomingCall, answerIncomingCall, declineIncomingCall, clearIncomingCall]);
 
     // ── Socket.IO for incoming calls ─────────────────────────────────────────
     useEffect(() => {
@@ -317,45 +415,40 @@ const EduConnectApp = () => {
             setAppSocket(socketInstance);
             socketInstance.on('connect', () => {
                 console.log('✅ Socket connected:', socketInstance.id);
+                setSocketConnected(true);
                 setAppSocket(socketInstance);
             });
+            socketInstance.on('disconnect', () => setSocketConnected(false));
 
             socketInstance.on('connect_error', (err) => {
                 console.log('⚠️ Socket connect error:', err.message);
             });
 
             socketInstance.on('incoming_video_call', (callData) => {
-                if (nativeCallActiveRef.current) return;
-                const callerName = callData.callerName || 'Unknown Caller';
-                playRingtone(callerName);
-                setIncomingCallData({
+                const call = {
                     meetingId: callData.meetingId,
                     joinUrl: callData.joinUrl,
-                    callerName,
+                    callerName: callData.callerName || 'Unknown Caller',
                     callerUserId: callData.callerId,
                     callerTutorProfileId: callData.callerTutorProfileId || null,
                     callerStudentId: callData.callerStudentId || null,
-                });
+                };
+                showIncomingCall(call);
 
-                // App in the background / tab hidden → system notification too
-                if (AppState.currentState !== 'active' || (Platform.OS === 'web' && typeof document !== 'undefined' && document.hidden)) {
+                // App in the background → system notification with Accept / Decline
+                if (Platform.OS !== 'web' && AppState.currentState !== 'active') {
+                    presentLocalCallNotification({
+                        callId: call.meetingId, meetingId: call.meetingId, callerId: call.callerUserId,
+                        callerName: call.callerName, callerRole: callData.callerRole || '',
+                        expiresAt: callData.expiresAt || null,
+                    });
+                } else if (Platform.OS === 'web' && typeof document !== 'undefined' && document.hidden) {
                     showLocalNotification({
                         title: 'Incoming voice call',
-                        body: `${callerName} is calling you`,
-                        channelId: 'calls',
-                        data: { type: 'call', meetingId: callData.meetingId, callerName, callerId: callData.callerId, tag: callData.meetingId },
+                        body: `${call.callerName} is calling you`,
+                        data: { type: 'call', meetingId: call.meetingId, callerName: call.callerName, callerId: call.callerUserId, tag: call.meetingId },
                     });
                 }
-
-                // Stop ringing if nobody answers
-                clearTimeout(ringTimeoutRef.current);
-                ringTimeoutRef.current = setTimeout(() => {
-                    const cur = incomingCallRef.current;
-                    if (cur && cur.meetingId === callData.meetingId) {
-                        clearIncomingCall();
-                        showToast({ kind: 'call', title: 'Missed call', body: `from ${callerName}` });
-                    }
-                }, 45_000);
             });
 
             // The caller hung up (or the call ended/was declined elsewhere) before
@@ -365,6 +458,7 @@ const EduConnectApp = () => {
                 if (!cur) return;
                 if (data.meetingId && data.meetingId !== cur.meetingId) return;
                 console.log('📵 Incoming call cancelled by caller:', cur.meetingId);
+                dismissCallNotifications(cur.meetingId);
                 clearIncomingCall();
                 showToast({ kind: 'call', title: 'Missed call', body: `from ${cur.callerName}` });
             };
@@ -513,6 +607,8 @@ const EduConnectApp = () => {
             setAppSocket(null);
         }
 
+        // Stop this phone receiving calls for this account (needs the token, so first)
+        try { await unregisterFCMToken(); } catch (e) { console.warn('Push unregister failed:', e); }
         // Revoke the access + refresh tokens on the server, then clear them locally
         try { await serverLogout(); } catch (e) { console.warn('Server logout failed:', e); }
         setIsAdmin(false);
@@ -796,36 +892,7 @@ const EduConnectApp = () => {
                             {/* ── DECLINE ── */}
                             <TouchableOpacity
                                 style={[styles.callBtn, { backgroundColor: colors.danger }]}
-                                onPress={() => {
-                                    clearTimeout(ringTimeoutRef.current);
-                                    stopRingtone();
-
-                                    const { meetingId, joinUrl, callerName, callerUserId,
-                                        callerTutorProfileId, callerStudentId } = incomingCallData;
-
-                                    if (appSocketRef.current?.connected) {
-                                        appSocketRef.current.emit('call_accepted', {
-                                            meetingId,
-                                            callerId: callerUserId,
-                                            receiverId: null,
-                                            acceptedBy: null,
-                                        });
-                                    }
-
-                                    setIncomingCallData(null);
-
-                                    setPendingAutoJoin({
-                                        meetingId,
-                                        joinUrl,
-                                        callerName,
-                                        callerUserId,
-                                        callerTutorProfileId,
-                                        callerStudentId,
-                                    });
-
-                                    setCurrentView('chat');
-                                    setMenuOpen(false);
-                                }}
+                                onPress={() => declineIncomingCall(incomingCallData)}
                             >
                                 <PhoneOff size={18} color="#fff" />
                                 <Text style={styles.callBtnText}>Decline</Text>
@@ -834,45 +901,7 @@ const EduConnectApp = () => {
                             {/* ── ACCEPT ── */}
                             <TouchableOpacity
                                 style={[styles.callBtn, { backgroundColor: colors.success }]}
-                                onPress={() => {
-                                    clearTimeout(ringTimeoutRef.current);
-                                    stopRingtone();
-
-                                    const { meetingId, joinUrl, callerName, callerUserId,
-                                        callerTutorProfileId, callerStudentId } = incomingCallData;
-
-                                    // 1. Tell the SERVER the call was accepted — this triggers
-                                    //    the caller's socket 'call_accepted' listener in VoiceCall,
-                                    //    which makes the caller join the Agora channel.
-                                    if (appSocketRef.current?.connected) {
-                                        appSocketRef.current.emit('call_accepted', {
-                                            meetingId,
-                                            callerId: callerUserId,
-                                            receiverId: null,   // server will use socket auth userId
-                                            acceptedBy: null,
-                                        });
-                                    }
-
-                                    // 2. Clear the modal first
-                                    setIncomingCallData(null);
-
-                                    // 3. Pass meetingId down to the callee's VoiceCall via autoJoinMeetingId.
-                                    setPendingAutoJoin({
-                                        meetingId,
-                                        joinUrl,
-                                        callerName,
-                                        callerUserId,
-                                        callerTutorProfileId,
-                                        callerStudentId,
-                                    });
-
-                                    // 4. Switch to chat view
-                                    requestAnimationFrame(() => {
-                                        setCurrentView('chat');
-                                    });
-
-                                    setMenuOpen(false);
-                                }}
+                                onPress={() => answerIncomingCall(incomingCallData)}
                             >
                                 <Phone size={18} color="#fff" />
                                 <Text style={styles.callBtnText}>Accept</Text>

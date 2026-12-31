@@ -285,7 +285,9 @@ def _apply_headers(resp):
     path = request.path or ''
     h = resp.headers
     h.setdefault('X-Content-Type-Options', 'nosniff')
-    h.setdefault('X-Frame-Options', 'DENY')
+    # A page that must be shown inside the web app (course PDF viewer) opts out with a marker header.
+    if not h.pop('X-EduConnect-Allow-Framing', None):
+        h.setdefault('X-Frame-Options', 'DENY')
     h.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
     h.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
     h.setdefault('Cross-Origin-Opener-Policy', 'same-origin')

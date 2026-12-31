@@ -51,7 +51,14 @@ const CONTENT_WIDTH = 760;
 
 const CATEGORIES = ['Mathematics', 'Science', 'English', 'History', 'Technology', 'Arts', 'Other'];
 const LEVELS     = ['Beginner', 'Intermediate', 'Advanced'];
-const MAT_TYPES  = ['document',  'presentation', 'image'];
+// Course materials are PDFs and videos only, and students can view them but not download them
+// (backend/course_media.py). The type is taken from the file the tutor picks.
+const PDF_EXTS   = ['pdf'];
+const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv'];
+const materialKind = (name = '') => {
+  const ext = name.split('.').pop().toLowerCase();
+  return PDF_EXTS.includes(ext) ? 'pdf' : VIDEO_EXTS.includes(ext) ? 'video' : null;
+};
 
 // ── sub-components ────────────────────────────────────────────────────────────
 
@@ -95,7 +102,7 @@ const Btn = ({ label, onPress, color = '#2F5BEA', disabled, icon, style }) => (
 );
 
 const FileTypeIcon = ({ type }) => {
-  const colors = { image: '#2F5BEA', presentation: '#ea580c', document: '#059669' };
+  const colors = { pdf: '#DC2626', video: '#EF4444' };
   return <FileText size={16} color={colors[type] || '#6b7280'} />;
 };
 
@@ -130,7 +137,7 @@ const TutorCourseManager = ({ onClose }) => {
   const [sectionForm, setSectionForm] = useState({ title: '', description: '', order: 0 });
 
   const [materialForm, setMaterialForm] = useState({
-    title: '', description: '', type: 'document',
+    title: '', description: '', type: '',
     file: null, fileName: '', order: 0, duration: 0,
   });
 
@@ -214,10 +221,18 @@ const TutorCourseManager = ({ onClose }) => {
 
   const pickFile = async () => {
     try {
-      const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'video/*'],
+        copyToCacheDirectory: true,
+      });
       if (!result.canceled && result.assets?.length > 0) {
         const asset = result.assets[0];
-        setMaterialForm(f => ({ ...f, file: asset, fileName: asset.name }));
+        const kind = materialKind(asset.name);
+        if (!kind) {
+          notify('Not allowed', 'Only PDF files and videos (MP4, MOV, M4V, WEBM, MKV) can be uploaded.');
+          return;
+        }
+        setMaterialForm(f => ({ ...f, file: asset, fileName: asset.name, type: kind }));
       }
     } catch (e) {
       notify('Error', 'Could not pick file');
@@ -255,7 +270,7 @@ const TutorCourseManager = ({ onClose }) => {
       });
       if (!res.ok) { const e = await res.json(); throw new Error(e.error || 'Upload failed'); }
       notify('✓ Uploaded', 'Material uploaded to Cloudinary!');
-      setMaterialForm({ title: '', description: '', type: 'document', file: null, fileName: '', order: 0, duration: 0 });
+      setMaterialForm({ title: '', description: '', type: '', file: null, fileName: '', order: 0, duration: 0 });
       setSelectedSection(null);
       await fetchSections(selectedCourse.id);
     } catch (e) {
@@ -561,7 +576,6 @@ const TutorCourseManager = ({ onClose }) => {
                 <ScrollView style={s.uploadScroll} contentContainerStyle={s.uploadBody} keyboardShouldPersistTaps="handled">
                   <Field label="Material Title *" value={materialForm.title} onChangeText={v => setMaterialForm(f => ({ ...f, title: v }))} placeholder="e.g., Lesson 1: Introduction" />
                   <Field label="Description" value={materialForm.description} onChangeText={v => setMaterialForm(f => ({ ...f, description: v }))} placeholder="Brief description…" multiline numberOfLines={2} style={s.textarea} />
-                  <Picker label="Type *" value={materialForm.type} options={MAT_TYPES} onChange={v => setMaterialForm(f => ({ ...f, type: v }))} />
 
                   {/* File picker */}
                   <View style={s.fieldWrap}>
@@ -572,7 +586,9 @@ const TutorCourseManager = ({ onClose }) => {
                         {materialForm.fileName || 'Tap to pick a file…'}
                       </Text>
                     </TouchableOpacity>
-                    <Text style={s.fileHint}>Max 500MB</Text>
+                    <Text style={s.fileHint}>
+                      PDF or video (MP4, MOV, M4V, WEBM, MKV), max 500MB. Students can view it in the app but can't download it.
+                    </Text>
                   </View>
 
                   <View style={s.twoCol}>

@@ -1,6 +1,10 @@
 /**
- * CourseMaterialViewer.native.jsx
- * Dependencies: react-native-webview, @expo/vector-icons
+ * CourseMaterialViewer.jsx
+ * Course materials are PDFs and videos, view-only: the app asks the server for a
+ * short-lived link (GET /api/materials/<id>/view) and shows the file in-app.
+ * PDFs open in the server's pdf.js viewer page, videos in the app's own player.
+ * There are no Download / Open-in-browser buttons and no file links in the app.
+ * Dependencies: react-native-webview, expo-av, @expo/vector-icons
  */
 
 import React, { useState, useEffect } from 'react';
@@ -9,8 +13,6 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
-  Linking,
   StyleSheet,
   SafeAreaView,
   Modal,
@@ -21,24 +23,17 @@ import { Text, colors as C, font, radius, shadow } from '../theme';
 import { WebView } from 'react-native-webview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather as Icon } from '@expo/vector-icons';
+import { Video, ResizeMode } from 'expo-av';
 import { API_URL as CONFIG_API_URL } from '../utils/config';
-
-const DESKTOP_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
-
-// In-app preview is limited to PDFs and these image formats. Everything else
-// (Word, Excel, PowerPoint, video, audio, archives, ...) gets a "preview
-// unavailable" message with Open / Download actions instead.
-const PREVIEW_IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp'];
-const PREVIEW_PDF_EXTS = ['pdf'];
+import { getFreshAccessToken } from '../utils/auth';
 
 const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) => {
   const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedMaterial, setSelectedMaterial] = useState(null);
   const [expandedSections, setExpandedSections] = useState({});
-  const [pdfError, setPdfError] = useState(false);
-  const [pdfLoading, setPdfLoading] = useState(false);
+  // { loading, kind, src, error } for the material being viewed
+  const [viewer, setViewer] = useState(null);
   const [playerVisible, setPlayerVisible] = useState(false);
 
   const courseId = course?.course_id ?? course?.id;
@@ -70,56 +65,35 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
     }
   };
 
-  // ─── URL helpers ─────────────────────────────────────────────────
-  const resolveUrl = (path) => {
-    if (!path) return '';
-    if (/^https?:\/\//i.test(path)) return path;
-    return `${API_URL}${path.startsWith('/') ? '' : '/'}${path}`;
-  };
-
-  const getExt = (url) => {
-    const clean = (url || '').split('?')[0].split('#')[0].toLowerCase();
-    const i = clean.lastIndexOf('.');
-    return i >= 0 ? clean.slice(i + 1) : '';
-  };
-
-  /** 'pdf' | 'image' | null (null = no in-app preview for this file). */
-  const getPreviewKind = (material) => {
-    const ext = getExt(resolveUrl(material?.file_path));
-    if (PREVIEW_PDF_EXTS.includes(ext)) return 'pdf';
-    if (PREVIEW_IMAGE_EXTS.includes(ext)) return 'image';
-    // Extension-less URLs: trust the stored type only for images.
-    if (!ext && material?.type === 'image') return 'image';
-    return null;
-  };
-
-  const getFileLabel = (material) => {
-    const ext = getExt(resolveUrl(material?.file_path));
-    return ext ? `.${ext.toUpperCase()} files` : 'This file type';
-  };
-
-  const getPdfWebViewSource = (url) => {
-    // iOS WebView renders PDFs natively; Android needs an embedded viewer.
-    return Platform.OS === 'ios'
-      ? { uri: url }
-      : { uri: `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(url)}` };
-  };
+  /** 'pdf' | 'video' | null. The server says what each material is; it sends no file links. */
+  const kindOf = (m) => m?.kind || (['pdf', 'video'].includes(m?.type) ? m.type : null);
 
   // ─── Handlers ────────────────────────────────────────────────────
-  const handleViewMaterial = (material) => {
-    setPdfError(false);
-    // Only previewable files show a loading spinner.
-    setPdfLoading(getPreviewKind(material) !== null);
+  const handleViewMaterial = async (material) => {
+    if (!kindOf(material)) return;
     setSelectedMaterial(material);
+    setViewer({ loading: true });
     setPlayerVisible(true);
+    try {
+      const token = await getFreshAccessToken(30);
+      const res = await fetch(`${API_URL}/api/materials/${material.id}/view`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'This material could not be opened.');
+      setViewer({
+        kind: data.kind,
+        src: `${API_URL}${data.kind === 'pdf' ? data.viewer_url : data.content_url}`,
+        loading: true,
+      });
+    } catch (e) {
+      setViewer({ error: e.message || 'This material could not be opened.' });
+    }
   };
 
-  const handleDownloadMaterial = (material) => {
-    if (!course.offline_available) {
-      Alert.alert('Unavailable', 'This course is not available for offline download');
-      return;
-    }
-    Linking.openURL(resolveUrl(material.file_path));
+  const closePlayer = () => {
+    setPlayerVisible(false);
+    setViewer(null);
   };
 
   const toggleSection = (sectionId) => {
@@ -128,7 +102,8 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
 
   const getMaterialColor = (type) => {
     switch (type) {
-      
+      case 'video': return '#EF4444';
+      case 'pdf': return '#DC2626';
       case 'image': return '#3B82F6';
       case 'presentation': return '#F97316';
       case 'document': return '#059669';
@@ -138,7 +113,8 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
 
   const getMaterialIconName = (type) => {
     switch (type) {
-      
+      case 'video': return 'video';
+      case 'pdf': return 'file-text';
       case 'image': return 'image';
       case 'presentation': return 'monitor';
       case 'document': return 'file-text';
@@ -146,69 +122,96 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
     }
   };
 
-  // ─── Material Player Modal ───────────────────────────────────────
+  // ─── Material Player Modal (view only) ──────────────────────────
   const renderPlayerModal = () => {
     if (!selectedMaterial) return null;
-    const fileUrl = resolveUrl(selectedMaterial.file_path);
-    const previewKind = getPreviewKind(selectedMaterial);
+    const v = viewer || {};
+    const done = () => setViewer(cur => (cur && !cur.error ? { ...cur, loading: false } : cur));
+    const fail = (msg) => setViewer({ error: msg || 'This material could not be loaded. Close it and try again.' });
+    const apiOrigin = (v.src || '').split('/api/')[0];
 
-    const renderPreview = () => {
-      if (previewKind === 'image') {
+    const renderBody = () => {
+      if (v.error) {
         return (
-          <View style={styles.imageWrap}>
-            <Image
-              key={`${selectedMaterial.id}-${playerVisible}`}
-              source={{ uri: fileUrl }}
-              style={styles.imagePreview}
-              resizeMode="contain"
-              accessibilityLabel={selectedMaterial.title}
-              onLoadEnd={() => setPdfLoading(false)}
-              onError={() => { setPdfLoading(false); setPdfError(true); }}
-            />
+          <View style={styles.errorContainer}>
+            <Icon name="alert-circle" size={40} color="#FBBF24" />
+            <Text style={styles.errorTitle}>Can't open this material</Text>
+            <Text style={styles.errorSub}>{v.error}</Text>
           </View>
         );
       }
+      if (!v.src) return null;
 
-      // PDF on web: the browser's own PDF viewer in an iframe.
-      if (Platform.OS === 'web') {
-        return React.createElement('iframe', {
-          key: `${selectedMaterial.id}-${playerVisible}`,
-          src: fileUrl,
-          title: selectedMaterial.title || 'PDF preview',
-          style: { border: 0, width: '100%', height: '100%', flex: 1, backgroundColor: '#fff' },
-          onLoad: () => setPdfLoading(false),
-        });
+      if (v.kind === 'video') {
+        if (Platform.OS === 'web') {
+          return React.createElement('video', {
+            key: v.src,
+            src: v.src,
+            controls: true,
+            autoPlay: true,
+            playsInline: true,
+            controlsList: 'nodownload noremoteplayback',   // hides the browser's Download option
+            disablePictureInPicture: true,
+            onContextMenu: (e) => e.preventDefault(),      // no right-click "Save video as"
+            onLoadedData: done,
+            onError: () => fail('This video could not be played. Check your connection and try again.'),
+            style: { width: '100%', height: '100%', backgroundColor: '#000' },
+          });
+        }
+        return (
+          <Video
+            key={v.src}
+            source={{ uri: v.src }}
+            style={styles.video}
+            useNativeControls
+            shouldPlay
+            resizeMode={ResizeMode.CONTAIN}
+            onReadyForDisplay={done}
+            onLoad={done}
+            onError={() => fail('This video could not be played. Check your connection and try again.')}
+          />
+        );
       }
 
-      // PDF on iOS / Android
+      // PDF: the server's own viewer page (pdf.js), which has no download or print button.
+      if (Platform.OS === 'web') {
+        return React.createElement('iframe', {
+          key: v.src,
+          src: v.src,
+          title: selectedMaterial.title || 'PDF',
+          sandbox: 'allow-scripts allow-same-origin',      // no downloads, pop-ups or navigation
+          onLoad: done,
+          style: { border: 0, width: '100%', height: '100%', flex: 1, backgroundColor: '#525659' },
+        });
+      }
       return (
         <WebView
-          key={`${selectedMaterial.id}-${playerVisible}`}
-          source={getPdfWebViewSource(fileUrl)}
+          key={v.src}
+          source={{ uri: v.src }}
           style={styles.webview}
-          originWhitelist={['*']}
+          originWhitelist={['https://*', 'http://*']}
           javaScriptEnabled
-          domStorageEnabled
-          mixedContentMode="always"
           setSupportMultipleWindows={false}
-          userAgent={Platform.OS === 'android' ? DESKTOP_UA : undefined}
-          onLoadEnd={() => setPdfLoading(false)}
-          onError={(e) => {
-            console.warn('WebView error', e.nativeEvent);
-            setPdfLoading(false);
-            setPdfError(true);
+          allowFileAccess={false}
+          allowsLinkPreview={false}
+          // Stay on the viewer page: never navigate or open anything else.
+          onShouldStartLoadWithRequest={(req) => !!apiOrigin && req.url.startsWith(apiOrigin)}
+          onMessage={(e) => {
+            try {
+              const m = JSON.parse(e.nativeEvent.data);
+              if (m.type === 'loaded') done();
+              if (m.type === 'error') fail();
+            } catch { /* ignore */ }
           }}
-          onHttpError={(e) => {
-            console.warn('WebView HTTP error', e.nativeEvent.statusCode, fileUrl);
-            setPdfLoading(false);
-            setPdfError(true);
-          }}
+          onLoadEnd={done}
+          onError={() => fail()}
+          onHttpError={() => fail()}
         />
       );
     };
 
     return (
-      <Modal visible={playerVisible} animationType="slide" onRequestClose={() => setPlayerVisible(false)}>
+      <Modal visible={playerVisible} animationType="slide" onRequestClose={closePlayer}>
         <SafeAreaView style={[styles.playerModal, sysPad]}>
           <View style={styles.playerHeader}>
             <View style={styles.playerHeaderLeft}>
@@ -217,39 +220,14 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
                 <Text style={styles.playerDesc} numberOfLines={1}>{selectedMaterial.description}</Text>
               ) : null}
             </View>
-            <TouchableOpacity onPress={() => setPlayerVisible(false)} style={styles.playerClose}>
+            <TouchableOpacity onPress={closePlayer} style={styles.playerClose}>
               <Icon name="x" size={22} color="#fff" />
             </TouchableOpacity>
           </View>
 
           <View style={styles.playerContent}>
-            {previewKind === null || pdfError ? (
-              <View style={styles.errorContainer}>
-                <Icon name={previewKind === null ? 'file' : 'alert-circle'} size={40} color="#FBBF24" />
-                <Text style={styles.errorTitle}>Preview unavailable</Text>
-                <Text style={styles.errorSub}>
-                  {previewKind === null
-                    ? `${getFileLabel(selectedMaterial)} can't be previewed here. Only PDFs and images (JPG, PNG, WEBP) can be previewed. Open the file to view it.`
-                    : 'This file could not be loaded. Open it directly in your browser.'}
-                </Text>
-                <View style={styles.errorButtons}>
-                  <TouchableOpacity style={styles.btnBlue} onPress={() => Linking.openURL(fileUrl)}>
-                    <Icon name="external-link" size={14} color="#fff" />
-                    <Text style={styles.btnText}>Open</Text>
-                  </TouchableOpacity>
-                  {course.offline_available && (
-                    <TouchableOpacity style={styles.btnGreen} onPress={() => Linking.openURL(fileUrl)}>
-                      <Icon name="download" size={14} color="#fff" />
-                      <Text style={styles.btnText}>Download</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </View>
-            ) : (
-              renderPreview()
-            )}
-
-            {pdfLoading && !pdfError && previewKind !== null && (
+            {renderBody()}
+            {v.loading && !v.error && (
               <View style={styles.loadingOverlay} pointerEvents="none">
                 <ActivityIndicator size="large" color="#8FA8F5" />
                 <Text style={styles.loadingText}>Loading…</Text>
@@ -257,20 +235,10 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
             )}
           </View>
 
-          {!pdfError && previewKind !== null && (
-            <View style={styles.playerActions}>
-              <TouchableOpacity style={[styles.actionBtn, styles.btnBlue]} onPress={() => Linking.openURL(fileUrl)}>
-                <Icon name="external-link" size={14} color="#fff" />
-                <Text style={styles.btnText}>Open in browser</Text>
-              </TouchableOpacity>
-              {course.offline_available && (
-                <TouchableOpacity style={[styles.actionBtn, styles.btnGreen]} onPress={() => Linking.openURL(fileUrl)}>
-                  <Icon name="download" size={14} color="#fff" />
-                  <Text style={styles.btnText}>Download</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
+          <View style={styles.viewOnlyBar}>
+            <Icon name="lock" size={12} color="#9CA3AF" />
+            <Text style={styles.viewOnlyText}>View only. Course materials can't be downloaded.</Text>
+          </View>
         </SafeAreaView>
       </Modal>
     );
@@ -350,8 +318,8 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
                         selectedMaterial?.id === material.id && styles.materialRowActive,
                       ]}
                     >
-                      <View style={[styles.matIconBox, { backgroundColor: getMaterialColor(material.type) + '20' }]}>
-                        <Icon name={getMaterialIconName(material.type)} size={20} color={getMaterialColor(material.type)} />
+                      <View style={[styles.matIconBox, { backgroundColor: getMaterialColor(kindOf(material)) + '20' }]}>
+                        <Icon name={getMaterialIconName(kindOf(material))} size={20} color={getMaterialColor(kindOf(material))} />
                       </View>
                       <View style={styles.matInfo}>
                         <Text style={styles.matTitle}>
@@ -359,7 +327,7 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
                         </Text>
                         {material.description ? <Text style={styles.matDesc}>{material.description}</Text> : null}
                         <View style={styles.matMeta}>
-                          <View style={styles.metaTag}><Text style={styles.metaText}>{material.type}</Text></View>
+                          <View style={styles.metaTag}><Text style={styles.metaText}>{kindOf(material) === 'video' ? 'Video' : kindOf(material) === 'pdf' ? 'PDF' : 'Unavailable'}</Text></View>
                           {material.duration > 0 && (
                             <View style={styles.metaTag}>
                               <Icon name="clock" size={11} color="#9CA3AF" />
@@ -373,17 +341,13 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
                           )}
                         </View>
                         <View style={styles.matActions}>
-                          <TouchableOpacity style={styles.viewBtn} onPress={() => handleViewMaterial(material)}>
-                            <Icon name={getPreviewKind(material) ? 'eye' : 'file'} size={13} color="#fff" />
-                            <Text style={styles.viewBtnText}>
-                              {getPreviewKind(material) ? 'Preview' : 'View'}
-                            </Text>
-                          </TouchableOpacity>
-                          {course.offline_available && (
-                            <TouchableOpacity style={styles.saveBtn} onPress={() => handleDownloadMaterial(material)}>
-                              <Icon name="download" size={13} color="#fff" />
-                              <Text style={styles.viewBtnText}>Save</Text>
+                          {kindOf(material) ? (
+                            <TouchableOpacity style={styles.viewBtn} onPress={() => handleViewMaterial(material)}>
+                              <Icon name={kindOf(material) === 'video' ? 'play' : 'eye'} size={13} color="#fff" />
+                              <Text style={styles.viewBtnText}>{kindOf(material) === 'video' ? 'Watch' : 'Read'}</Text>
                             </TouchableOpacity>
+                          ) : (
+                            <Text style={styles.metaText}>This file type is no longer supported.</Text>
                           )}
                         </View>
                       </View>
@@ -405,9 +369,7 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
           <View style={styles.legendGrid}>
             {[
               { type: 'video', label: 'Video', icon: 'video', color: '#EF4444' },
-              { type: 'document', label: 'Document / PDF', icon: 'file-text', color: '#059669' },
-              { type: 'presentation', label: 'Presentation', icon: 'monitor', color: '#F97316' },
-              { type: 'image', label: 'Image', icon: 'image', color: '#3B82F6' },
+              { type: 'pdf', label: 'PDF', icon: 'file-text', color: '#DC2626' },
             ].map(item => (
               <View key={item.type} style={styles.legendItem}>
                 <Icon name={item.icon} size={14} color={item.color} />
@@ -415,15 +377,6 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
               </View>
             ))}
           </View>
-          {course.offline_available && (
-            <View style={styles.offlineBadge}>
-              <Icon name="download" size={14} color="#2F5BEA" />
-              <View style={styles.offlineText}>
-                <Text style={styles.offlineTitle}>Offline Available</Text>
-                <Text style={styles.offlineSub}>All materials can be saved for offline use</Text>
-              </View>
-            </View>
-          )}
         </View>
       </ScrollView>
 
@@ -433,6 +386,9 @@ const CourseMaterialsViewer = ({ course, onClose, API_URL = CONFIG_API_URL }) =>
 };
 
 const styles = StyleSheet.create({
+  video: { flex: 1, width: '100%', backgroundColor: '#000' },
+  viewOnlyBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 8, backgroundColor: '#111827' },
+  viewOnlyText: { fontSize: 12, color: '#9CA3AF' },
   container: { flex: 1, backgroundColor: C.bg },
 
   courseHeader: { backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 12, gap: 10, borderBottomWidth: 1, borderBottomColor: C.border },

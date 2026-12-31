@@ -41,6 +41,7 @@ import VoiceCall from './VoiceCall';
 
 import { API_URL } from '../utils/config';
 import { api, getFreshAccessToken } from '../utils/auth';
+import { uploadChatAttachment } from '../utils/chatUpload';
 import ChatSafetyMenu from './ChatSafetyMenu';
 import MockPayment from './MockPayment';
 
@@ -99,6 +100,7 @@ const MessagingVideoChat = ({
     const [connectionStatus, setConnectionStatus] = useState('disconnected');
     const [searchQuery, setSearchQuery] = useState('');
     const [attachmentFile, setAttachmentFile] = useState(null);
+    const [sending, setSending] = useState(false);   // file upload in progress
     const [isRecording, setIsRecording] = useState(false);
     const [recordingInstance, setRecordingInstance] = useState(null);
 
@@ -540,35 +542,66 @@ const MessagingVideoChat = ({
     };
 
     const sendMessage = async () => {
-        if (sessionBlocked || safety.disabled) return;
-        if (!newMessage.trim() && !attachmentFile) return;
+        if (sessionBlocked || safety.disabled || sending) return;
+        const text = newMessage.trim();
+        const file = attachmentFile;
+        if (!text && !file) return;
         if (!socketRef.current?.connected) {
             Alert.alert('Not connected', 'Please wait for connection to be established.');
             return;
         }
-        const tutorUserId = selectedConversation?.tutorUserId || selectedConversation?.partnerId;
-        if (!tutorUserId) return;
+        const targetId = selectedConversation?.tutorUserId || selectedConversation?.partnerId;
+        if (!targetId) return;
 
         const messageId = uuidv4();
+        const kind = !file ? null
+            : (file.type || '').startsWith('image/') ? 'image'
+            : (file.type || '').startsWith('audio/') ? 'voice' : 'file';
         const msg = {
             id: messageId, messageId,
             sender_id: currentUserId,
-            text: newMessage.trim(),
+            text,
             timestamp: new Date().toISOString(),
             isOwn: true,
             status: 'sending',
+            // Show the picked file straight away (local preview until the upload finishes)
+            ...(file ? { file_url: file.uri, file_name: file.name, file_type: kind } : {}),
         };
         setMessages(prev => [...prev, msg]);
         setNewMessage('');
+        setAttachmentFile(null);
+        const patch = p => setMessages(prev => prev.map(m => (m.messageId === messageId ? { ...m, ...p } : m)));
 
-        const key = `conversation:${currentUserId}:${tutorUserId}`;
+        // 1. Upload the file first (the socket only carries its URL)
+        let upload = null;
+        if (file) {
+            setSending(true);
+            try {
+                upload = await uploadChatAttachment(file, selectedConversation?.id);
+            } catch (e) {
+                patch({ status: 'failed' });
+                showNotice({ title: 'File not sent', body: e.message, tone: 'danger' });
+                return;
+            } finally {
+                setSending(false);
+            }
+            patch({ file_url: upload.file_url, file_type: upload.file_type, file_name: upload.file_name });
+        }
+
+        // 2. Send the message (with the file's URL, if any)
+        if (!socketRef.current?.connected) {
+            patch({ status: 'failed' });
+            showNotice({ title: 'Message not sent', body: 'Connection lost. Please try again.', tone: 'danger' });
+            return;
+        }
         socketRef.current.emit('send_message', {
-            conversationId: key,
+            conversationId: `conversation:${currentUserId}:${targetId}`,
             sender_id: currentUserId,
-            receiver_id: tutorUserId,
-            text: msg.text,
+            receiver_id: targetId,
+            text,
             timestamp: msg.timestamp,
             messageId,
+            ...(upload ? { file_url: upload.file_url, file_type: upload.file_type, file_name: upload.file_name } : {}),
         });
     };
 
@@ -958,7 +991,7 @@ const MessagingVideoChat = ({
                                 <TouchableOpacity
                                     style={[styles.sendBtn, (!newMessage.trim() && !attachmentFile) && styles.sendBtnDisabled]}
                                     onPress={sendMessage}
-                                    disabled={!newMessage.trim() && !attachmentFile}
+                                    disabled={(!newMessage.trim() && !attachmentFile) || sending}
                                 >
                                     <Icon name="send" size={16} color="#fff" />
                                 </TouchableOpacity>
