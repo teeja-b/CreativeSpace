@@ -3098,10 +3098,15 @@ def chat_send_message(conv_id):
                             'previous_conversation_id': conv.id}), 200
 
         rows = []
+        # id of the logged recommendation list, so the app can attach "good fit?" feedback to it
+        rec_id = (((out.get('diagnostics') or {}).get('matching') or {}).get('recommendation_id')
+                  if isinstance(out.get('diagnostics'), dict) else None)
         for m in out['messages']:
             payload = dict(m.get('payload') or {})
             if payload.get('groups'):
                 payload['groups'] = _lean_groups(payload['groups'])
+                if rec_id:
+                    payload['recommendation_id'] = rec_id
             rows.append(_chat_add(conv, 'assistant', m['text'], m['kind'], payload))
         conv.requirements = json.dumps(out['requirements'])
         conv.state = json.dumps(out['state'])

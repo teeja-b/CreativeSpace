@@ -75,6 +75,7 @@ import TutorMessagingView from './components/TutorMessagingView';
 import TutorOnboarding from './components/TutorOnboarding';
 import TutorProfile from './components/TutorProfile';
 import AdminReportsDashboard from './components/AdminReportsDashboard';
+import AdminEvaluation from './components/AdminEvaluation';
 import BlockedUsers from './components/BlockedUsers';
 import BookingFlow from './components/BookingFlow';
 import MyBookings from './components/MyBookings';
@@ -810,13 +811,18 @@ const EduConnectApp = () => {
                         )}
                         {userType === 'tutor' && (
                             <>
-                                <MenuItem icon={BookOpen} label="Manage courses" onPress={() => { setShowCourseManager(true); setMenuOpen(false); }} />
+                                {!isAdmin && (
+                                    <MenuItem icon={BookOpen} label="Manage courses" onPress={() => { setShowCourseManager(true); setMenuOpen(false); }} />
+                                )}
                                 <MenuItem icon={CalendarCheck} label="Bookings" onPress={() => { setCurrentView('bookings'); setMenuOpen(false); }} />
                                 <MenuItem icon={CalendarClock} label="Availability" onPress={() => { setCurrentView('availability'); setMenuOpen(false); }} />
                             </>
                         )}
                         {isAdmin && (
-                            <MenuItem icon={ShieldAlert} label="Reports management" onPress={() => { setCurrentView('admin'); setMenuOpen(false); }} />
+                            <>
+                                <MenuItem icon={ShieldAlert} label="Reports management" onPress={() => { setCurrentView('admin'); setMenuOpen(false); }} />
+                                <MenuItem icon={TrendingUp} label="Evaluation report" onPress={() => { setCurrentView('evaluation'); setMenuOpen(false); }} />
+                            </>
                         )}
                         <View style={styles.divider} />
                         <MenuItem icon={Ban} label="Blocked users" onPress={() => { setCurrentView('blocked'); setMenuOpen(false); }} />
@@ -871,7 +877,7 @@ const EduConnectApp = () => {
                 )}
                 {userType === 'tutor' && (
                     <>
-                        <TabButton active={showCourseManager} icon={FileText} label="Manage" onPress={() => setShowCourseManager(true)} />
+                        {!isAdmin && <TabButton active={showCourseManager} icon={FileText} label="Manage" onPress={() => setShowCourseManager(true)} />}
                         {tab('bookings', CalendarCheck, 'Bookings')}
                         {tab('chat', MessageSquare, 'Messages')}
                     </>
@@ -1108,12 +1114,16 @@ const EduConnectApp = () => {
                     <SectionDivider label="Your teaching" />
 
                     <Card>
-                        <TouchableOpacity style={styles.linkRow} onPress={() => setShowCourseManager(true)}>
-                            <FileText size={18} color={colors.primary} />
-                            <Text style={styles.linkRowText}>Manage courses</Text>
-                            <ChevronRight size={18} color={colors.textSubtle} />
-                        </TouchableOpacity>
-                        <View style={styles.hairline} />
+                        {!isAdmin && (
+                            <>
+                                <TouchableOpacity style={styles.linkRow} onPress={() => setShowCourseManager(true)}>
+                                    <FileText size={18} color={colors.primary} />
+                                    <Text style={styles.linkRowText}>Manage courses</Text>
+                                    <ChevronRight size={18} color={colors.textSubtle} />
+                                </TouchableOpacity>
+                                <View style={styles.hairline} />
+                            </>
+                        )}
                         <TouchableOpacity style={styles.linkRow} onPress={() => setCurrentView('chat')}>
                             <MessageSquare size={18} color={colors.primary} />
                             <Text style={styles.linkRowText}>Messages and calls</Text>
@@ -1438,6 +1448,7 @@ const EduConnectApp = () => {
             case 'availability': return userType === 'tutor' ? <TutorAvailability /> : <HomeView />;
             case 'blocked': return <BlockedUsers />;
             case 'admin': return isAdmin ? <AdminReportsDashboard socket={appSocket} /> : <HomeView />;
+            case 'evaluation': return isAdmin ? <AdminEvaluation /> : <HomeView />;
 
             default: return <HomeView />;
         }

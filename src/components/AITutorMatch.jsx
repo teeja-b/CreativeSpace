@@ -557,7 +557,46 @@ const CardFact = ({ icon: Icon, children, muted }) => (
 
 // Compact recommendation card shown inside the chat. Everything on it comes from the tutor's
 // database record (via the matcher): photo, name, subjects, levels, hourly rate, availability, score.
-const ChatTutorCard = ({ match, profile, isSelected, onViewProfile, onMessage, onSelect }) => {
+// "Is this tutor a good fit?" Stored as match feedback (POST /api/match/feedback) for the admin
+// evaluation report. Shown only when the results came with a recommendation id.
+const FitFeedback = ({ recommendationId, tutorId }) => {
+    const [answer, setAnswer] = useState(null);   // null | 'yes' | 'no'
+    const [busy, setBusy] = useState(false);
+    const [failed, setFailed] = useState(false);
+    if (!recommendationId) return null;
+    const send = async (suitable) => {
+        if (busy || answer) return;
+        setBusy(true); setFailed(false);
+        try {
+            const res = await fetch(`${API_URL}/api/match/feedback`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ recommendation_id: recommendationId, tutor_id: tutorId, suitable, consent: true }),
+            });
+            if (res.ok) setAnswer(suitable ? 'yes' : 'no'); else setFailed(true);
+        } catch {
+            setFailed(true);
+        } finally {
+            setBusy(false);
+        }
+    };
+    if (answer) {
+        return <Text style={cs.fitThanks}>Thanks, your answer helps us improve recommendations.</Text>;
+    }
+    return (
+        <View style={cs.fitRow}>
+            <Text style={cs.fitQuestion}>{failed ? 'Could not send, try again:' : 'Good fit for you?'}</Text>
+            <TouchableOpacity onPress={() => send(true)} style={cs.fitBtn} disabled={busy} accessibilityRole="button" accessibilityLabel="Yes, good fit">
+                <Text style={cs.fitBtnText}>Yes</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => send(false)} style={cs.fitBtn} disabled={busy} accessibilityRole="button" accessibilityLabel="No, not a good fit">
+                <Text style={cs.fitBtnText}>No</Text>
+            </TouchableOpacity>
+        </View>
+    );
+};
+
+const ChatTutorCard = ({ match, profile, isSelected, onViewProfile, onMessage, onSelect, recommendationId }) => {
     const wanted = new Set((profile?.subjects || []).map(x => String(x).toLowerCase()));
     const subjects = [...(match.expertise || [])].sort((a, b) =>
         wanted.has(String(b).toLowerCase()) - wanted.has(String(a).toLowerCase()));
@@ -608,6 +647,7 @@ const ChatTutorCard = ({ match, profile, isSelected, onViewProfile, onMessage, o
                     <Text style={[cs.smallBtnText, { color: '#fff' }]}>{isSelected ? 'Selected' : 'Book'}</Text>
                 </TouchableOpacity>
             </View>
+            <FitFeedback recommendationId={recommendationId} tutorId={match.tutor_id} />
         </View>
     );
 };
@@ -919,6 +959,7 @@ const ChatInterface = ({ compact, onSelectTutor, onMessageTutor, onRate, onSnaps
                                         const key = `${m.id}-${match.tutor_id}`;
                                         return (
                                             <ChatTutorCard key={key} match={match} profile={profile}
+                                                recommendationId={m.payload?.recommendation_id}
                                                 isSelected={selectedId === match.tutor_id}
                                                 onViewProfile={() => setProfileTutorId(match.tutor_id)}
                                                 onMessage={onMessageTutor ? () => onMessageTutor(match.tutor_id) : undefined}
@@ -1033,6 +1074,11 @@ const cs = StyleSheet.create({
     caveat: { fontFamily: font, fontSize: 12, color: colors.warning },
     fact: { fontFamily: font, fontSize: 13, color: colors.text },
     cardActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
+    fitRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border },
+    fitQuestion: { fontFamily: font, fontSize: 13, color: colors.textMuted, marginRight: 'auto' },
+    fitBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border },
+    fitBtnText: { fontFamily: font, fontSize: 13, fontWeight: '600', color: colors.text },
+    fitThanks: { fontFamily: font, fontSize: 12, color: colors.textMuted, marginTop: 10 },
     linkBtn: { paddingHorizontal: 8, paddingVertical: 6, marginRight: 'auto' },
     linkText: { fontFamily: font, fontSize: 13, fontWeight: '700', color: colors.primary },
     smallBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.primarySoft },

@@ -6,3 +6,9 @@
 
 # Firebase credentials
 expo-app/educonnect-821e7-firebase-adminsdk-fbsvc-b93ee43752.json
+# Local data and credentials that must never be committed (2027 audit)
+*firebase-adminsdk*.json
+instance/
+uploads/
+*.dump
+*.sql.gz

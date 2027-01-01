@@ -212,8 +212,10 @@ def register(app, db, M, models, socketio=None, embedder=None):
         window = timedelta(days=int(os.getenv('EVAL_BOOKING_WINDOW_DAYS', '14')))
         out = {}
         logs = M.RecommendationLog.query.filter(M.RecommendationLog.created_at >= since).all()
-        for algo in ('baseline', 'hybrid'):
-            L = [l for l in logs if l.algorithm == algo]
+        # 'all' = every recommendation list, whichever method ranked it (the pilot figures when
+        # semantic matching is off and everything is 'baseline')
+        for algo in ('baseline', 'hybrid', 'all'):
+            L = logs if algo == 'all' else [l for l in logs if l.algorithm == algo]
             ids = [l.id for l in L]
             fb = M.RecommendationFeedback.query.filter(M.RecommendationFeedback.recommendation_log_id.in_(ids or [0])).all()
             booked = 0
@@ -239,7 +241,22 @@ def register(app, db, M, models, socketio=None, embedder=None):
                 'booked_top5_within_window': booked,
                 'booking_conversion': round(booked / len(L), 3) if L else None,
             }
-        return jsonify({'period_days': days, 'algorithms': out, 'config': {k: v for k, v in sm.config().items()},
+        # Moderation: how many flagged or reported messages were found safe on review (false alarms)
+        R = M.UserReport
+        reports = R.query.filter(R.created_at >= since).all()
+
+        def mod(rows):
+            reviewed = [r for r in rows if r.status in ('resolved', 'dismissed')]
+            safe = [r for r in reviewed if r.status == 'dismissed']
+            return {'reports': len(rows), 'reviewed': len(reviewed),
+                    'open': sum(1 for r in rows if r.status in ('pending', 'under_review')),
+                    'found_safe': len(safe),
+                    'found_safe_rate': round(len(safe) / len(reviewed), 3) if reviewed else None}
+        moderation = {'all': mod(reports), 'ai_flagged': mod([r for r in reports if r.source == 'ai']),
+                      'user_reported': mod([r for r in reports if r.source == 'user'])}
+        return jsonify({'period_days': days, 'algorithms': out, 'moderation': moderation,
+                        'booking_window_days': window.days,
+                        'config': {k: v for k, v in sm.config().items()},
                         'ab_baseline_share': _baseline_share(),
                         'note': 'Small samples are not significant. Change SEMANTIC_WEIGHT only after reviewing these numbers.'}), 200
 
